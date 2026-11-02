@@ -1,0 +1,139 @@
+import { db, type Stmt } from "./driver";
+import { newId } from "../lib/id";
+import { addDays, nowLocal, todayLocal } from "../lib/time";
+import { saveProduct, listProducts, type ProductInput } from "../services/products";
+import { priceCart } from "../services/pricing";
+import { stockMoveStmts } from "../services/stock";
+import type { CartLine, Channel, PaymentMethod } from "../services/types";
+
+type U = [name: string, factor: number, retail: number, grosir: number, minGrosir: number, barcode?: string];
+type P = [name: string, category: string, base: string, units: U[], stock: number, costPerBase: number, minStock: number];
+
+/** Data contoh (harga fiktif) bergaya toko bahan pangan mentah. */
+const PRODUCTS: P[] = [
+  ["Makaroni Spiral Mentah", "Makaroni", "gram", [["kg", 1000, 22000, 19500, 5, "2000000000017"], ["bal 5 kg", 5000, 100000, 95000, 0, "2000000000024"]], 125000, 17.5, 20000],
+  ["Makaroni Bantat Mentah", "Makaroni", "gram", [["kg", 1000, 21000, 18500, 5, "2000000000031"], ["bal 5 kg", 5000, 95000, 90000, 0]], 80000, 16.5, 20000],
+  ["Bumbu Tabur Balado", "Bumbu Tabur", "gram", [["100 g", 100, 6000, 5000, 10, "2000000000048"], ["kg", 1000, 48000, 42000, 0, "2000000000055"]], 18000, 36, 5000],
+  ["Bumbu Tabur Jagung Bakar", "Bumbu Tabur", "gram", [["100 g", 100, 6000, 5000, 10, "2000000000062"], ["kg", 1000, 48000, 42000, 0]], 12500, 35, 5000],
+  ["Bumbu Tabur Keju", "Bumbu Tabur", "gram", [["100 g", 100, 7000, 6000, 10, "2000000000079"], ["kg", 1000, 55000, 49000, 0]], 4000, 42, 5000],
+  ["Kerupuk Udang Mentah", "Kerupuk", "gram", [["kg", 1000, 28000, 25000, 5, "2000000000086"], ["bal 5 kg", 5000, 132000, 122000, 0]], 60000, 22, 15000],
+  ["Kerupuk Bawang Mentah", "Kerupuk", "gram", [["kg", 1000, 18000, 16000, 5, "2000000000093"], ["bal 5 kg", 5000, 85000, 78000, 0]], 45000, 14, 15000],
+  ["Mie Lidi Mentah", "Mie & Camilan", "gram", [["pack 250 g", 250, 5500, 5000, 10, "2000000000109"], ["kg", 1000, 20000, 17500, 5, "2000000000116"]], 30000, 15, 10000],
+  ["Basreng Mentah", "Mie & Camilan", "gram", [["pack 250 g", 250, 9000, 8000, 10, "2000000000123"], ["kg", 1000, 34000, 30000, 5]], 9000, 27, 5000],
+  ["Saus Sambal 1 kg", "Saus", "pcs", [["botol", 1, 15000, 13500, 6, "2000000000130"], ["dus isi 12", 12, 168000, 160000, 0, "2000000000147"]], 64, 12500, 24],
+  ["Saus Tomat 1 kg", "Saus", "pcs", [["botol", 1, 14000, 12500, 6, "2000000000154"], ["dus isi 12", 12, 156000, 148000, 0]], 40, 11500, 24],
+  ["Selai Strawberry 1 kg", "Selai", "pcs", [["pouch", 1, 32000, 29000, 6, "2000000000161"], ["dus isi 10", 10, 300000, 285000, 0]], 18, 26000, 10],
+  ["Selai Nanas 1 kg", "Selai", "pcs", [["pouch", 1, 30000, 27500, 6, "2000000000178"], ["dus isi 10", 10, 285000, 270000, 0]], 7, 24500, 10],
+  ["Plastik Klip 1 kg", "Perlengkapan", "pcs", [["pack", 1, 38000, 35000, 5, "2000000000185"]], 25, 31000, 5],
+];
+
+export async function seedProducts(boost = 1) {
+  for (const [name, category, base, units, stock0, cost, min] of PRODUCTS) {
+    // Dua produk sengaja dibiarkan menipis supaya fitur "perlu belanja" terlihat di demo.
+    const stock = /Keju|Nanas/.test(name) ? stock0 : stock0 * boost;
+    const input: ProductInput = {
+      sku: "",
+      name,
+      categoryName: category,
+      base_unit: base,
+      min_stock_base: min,
+      track_stock: true,
+      active: true,
+      initial_stock_base: stock,
+      initial_cost_per_base: cost,
+      units: units.map(([n, factor, retail, grosir, minGrosir, barcode], i) => ({
+        name: n,
+        factor,
+        barcode: barcode ?? "",
+        price_retail: retail,
+        price_wholesale: grosir,
+        wholesale_min_qty: minGrosir,
+        is_default: i === 0,
+      })),
+    };
+    await saveProduct(input);
+  }
+}
+
+/** Riwayat transaksi 6 hari ke belakang supaya laporan tidak kosong (hanya untuk demo). */
+export async function seedHistory() {
+  const products = await listProducts();
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const pick = <T,>(arr: T[]) => arr[Math.floor(rand() * arr.length)];
+  const today = todayLocal();
+  const left = new Map(products.map((p) => [p.id, p.stock_base]));
+
+  for (let d = 6; d >= 1; d--) {
+    const day = addDays(today, -d);
+    const shiftId = newId();
+    const stmts: Stmt[] = [];
+    let cash = 0;
+    const nSales = 6 + Math.floor(rand() * 8);
+    for (let k = 0; k < nSales; k++) {
+      const channel: Channel = rand() < 0.3 ? "grosir" : "retail";
+      const lines: CartLine[] = [];
+      const nLines = 1 + Math.floor(rand() * 3);
+      for (let j = 0; j < nLines; j++) {
+        const product = pick(products);
+        if (lines.some((l) => l.product.id === product.id)) continue;
+        const unit = channel === "grosir" ? product.units[product.units.length - 1] : product.units[0];
+        const qty = channel === "grosir" ? 1 + Math.floor(rand() * 3) : 1 + Math.floor(rand() * 4);
+        const need = qty * unit.factor;
+        if ((left.get(product.id) ?? 0) - need < product.min_stock_base * 1.5) continue;
+        left.set(product.id, (left.get(product.id) ?? 0) - need);
+        lines.push({ key: newId(), product, unit, qty, manualPrice: null });
+      }
+      if (lines.length === 0) continue;
+      const { priced, subtotal } = priceCart(lines, channel);
+      const hh = String(8 + Math.floor((k / nSales) * 10)).padStart(2, "0");
+      const mm = String(Math.floor(rand() * 60)).padStart(2, "0");
+      const at = `${day} ${hh}:${mm}:00`;
+      const method: PaymentMethod = rand() < 0.7 ? "tunai" : rand() < 0.6 ? "qris" : "transfer";
+      const paid = method === "tunai" ? Math.ceil(subtotal / 5000) * 5000 : subtotal;
+      if (method === "tunai") cash += subtotal;
+      const saleId = newId();
+      const inv = `NJ-${day.slice(2).replace(/-/g, "")}-${String(k + 1).padStart(4, "0")}`;
+      stmts.push({
+        sql: `INSERT INTO sales(id, invoice_no, shift_id, channel, customer_name, cashier, created_at, subtotal, discount, total,
+                payment_method, paid, change_amount, cost_total, status)
+              VALUES (?, ?, ?, ?, ?, 'Irfan', ?, ?, 0, ?, ?, ?, ?, ?, 'paid')`,
+        params: [saleId, inv, shiftId, channel, channel === "grosir" ? pick(["Toko Berkah", "Warung Bu Sri", "Toko Makmur"]) : null,
+          at, subtotal, subtotal, method, paid, paid - subtotal, priced.reduce((s, p) => s + p.costTotal, 0)],
+      });
+      for (const p of priced) {
+        stmts.push({
+          sql: `INSERT INTO sale_items(id, sale_id, product_id, unit_id, product_name, unit_name, qty, factor, qty_base,
+                  price_type, unit_price, line_total, cost_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          params: [newId(), saleId, p.line.product.id, p.line.unit.id, p.line.product.name, p.line.unit.name, p.line.qty,
+            p.line.unit.factor, p.qtyBase, p.type, p.price, p.lineTotal, p.costTotal],
+        });
+        stmts.push(...stockMoveStmts({ productId: p.line.product.id, qtyBase: -p.qtyBase, type: "sale", at, refType: "sale", refId: saleId }));
+      }
+    }
+    const opening = 300000;
+    await db().batch([
+      {
+        sql: `INSERT INTO cash_shifts(id, cashier, status, opened_at, opening_cash, closed_at, expected_cash, counted_cash)
+              VALUES (?, 'Irfan', 'closed', ?, ?, ?, ?, ?)`,
+        params: [shiftId, `${day} 07:55:00`, opening, `${day} 18:10:00`, opening + cash, opening + cash],
+      },
+      ...stmts,
+    ]);
+  }
+}
+
+export async function isEmpty() {
+  const [r] = await db().select<{ n: number }>("SELECT COUNT(*) AS n FROM products");
+  return (r?.n ?? 0) === 0;
+}
+
+export async function seedDemo(withHistory: boolean) {
+  await seedProducts(withHistory ? 3 : 1);
+  if (withHistory) {
+    await seedHistory();
+    // Stok awal dicatat sebelum riwayat penjualan supaya kartu stok urut secara waktu.
+    await db().execute("UPDATE stock_movements SET created_at = ? WHERE type = 'initial'", [`${addDays(todayLocal(), -7)} 07:00:00`]);
+  }
+  return nowLocal();
+}
