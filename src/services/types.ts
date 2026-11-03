@@ -1,5 +1,9 @@
+/** 'retail' = pembeli umum, 'grosir' = pelanggan terdaftar (diturunkan dari customer_id saat checkout). */
 export type Channel = "retail" | "grosir";
+/** 'toko' = beli langsung di toko, 'kirim' = pesanan diantar ke toko pelanggan. */
+export type Fulfillment = "toko" | "kirim";
 export type PaymentMethod = "tunai" | "qris" | "transfer";
+/** 'retail' = harga umum, 'grosir' = harga khusus pelanggan, 'manual' = diubah kasir. */
 export type PriceType = "retail" | "grosir" | "manual";
 
 export interface Category {
@@ -13,9 +17,8 @@ export interface ProductUnit {
   name: string;
   factor: number;
   barcode: string | null;
+  /** Harga umum (pembeli tanpa harga khusus). */
   price_retail: number;
-  price_wholesale: number;
-  wholesale_min_qty: number;
   is_default: number;
   sort: number;
   active: number;
@@ -48,6 +51,14 @@ export interface CartLine {
   qty: number;
   /** Harga manual (override kasir). null = pakai aturan harga otomatis. */
   manualPrice: number | null;
+  /** Modal per satuan dasar yang dipakai untuk HPP. Kosong = modal rata-rata produk saat ini (dipakai saat edit nota). */
+  costPerBase?: number;
+  /**
+   * Diskon per satuan, diisi salah satu: persen dari harga ATAU rupiah per satuan.
+   * Yang lain dihitung otomatis (lihat `unitDiscount` di pricing.ts).
+   */
+  discountPct?: number;
+  discount?: number;
 }
 
 export interface Sale {
@@ -55,7 +66,11 @@ export interface Sale {
   invoice_no: string;
   shift_id: string | null;
   channel: Channel;
+  customer_id: number | null;
   customer_name: string | null;
+  fulfillment: Fulfillment;
+  ship_address: string | null;
+  due_date: string | null;
   cashier: string | null;
   created_at: string;
   subtotal: number;
@@ -69,6 +84,9 @@ export interface Sale {
   void_reason: string | null;
   voided_at: string | null;
   note: string | null;
+  /** 0 = asli, 1 = sudah direvisi sekali, dst. */
+  revision: number;
+  revised_at: string | null;
 }
 
 export interface SaleItem {
@@ -83,6 +101,11 @@ export interface SaleItem {
   qty_base: number;
   price_type: PriceType;
   unit_price: number;
+  /** Total potongan baris dalam rupiah (potongan per satuan × qty). */
+  discount: number;
+  /** Potongan yang sama dalam persen dari harga satuan. */
+  discount_pct: number;
+  /** Jumlah setelah diskon baris. */
   line_total: number;
   cost_total: number;
 }
@@ -110,4 +133,51 @@ export interface StockMovement {
   ref_type: string | null;
   ref_id: string | null;
   note: string | null;
+}
+
+export interface Customer {
+  id: number;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  note: string | null;
+  active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SalePayment {
+  id: string;
+  sale_id: string;
+  customer_id: number | null;
+  shift_id: string | null;
+  created_at: string;
+  method: PaymentMethod;
+  amount: number;
+  cashier: string | null;
+  note: string | null;
+  status: "ok" | "void";
+  void_reason: string | null;
+  voided_at: string | null;
+}
+
+export interface SaleRefund {
+  id: string;
+  sale_id: string;
+  shift_id: string | null;
+  created_at: string;
+  method: PaymentMethod;
+  amount: number;
+  cashier: string | null;
+  note: string | null;
+}
+
+export interface SaleRevision {
+  id: string;
+  sale_id: string;
+  revision: number;
+  revised_at: string;
+  cashier: string | null;
+  reason: string;
+  before_json: string;
 }

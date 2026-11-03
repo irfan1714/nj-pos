@@ -40,25 +40,25 @@ describe("driver", () => {
 });
 
 describe("harga", () => {
-  it("retail, grosir, auto-grosir per qty, dan manual", async () => {
+  it("harga umum, harga khusus pelanggan, dan manual", async () => {
     const mak = await byName("Makaroni Spiral");
     const kg = mak.units.find((u) => u.name === "kg")!;
-    expect(resolvePrice(kg, 1, "retail")).toEqual({ price: 22000, type: "retail" });
-    expect(resolvePrice(kg, 5, "retail")).toEqual({ price: 19500, type: "grosir" });
-    expect(resolvePrice(kg, 1, "grosir")).toEqual({ price: 19500, type: "grosir" });
-    expect(resolvePrice(kg, 1, "retail", 20000)).toEqual({ price: 20000, type: "manual" });
+    const special = new Map([[kg.id, 19500]]);
+    expect(resolvePrice(kg)).toEqual({ price: 22000, type: "retail" });
+    expect(resolvePrice(kg, special)).toEqual({ price: 19500, type: "grosir" });
+    expect(resolvePrice(kg, special, 20000)).toEqual({ price: 20000, type: "manual" });
   });
 
   it("qty desimal dikonversi ke satuan dasar", async () => {
     const mak = await byName("Makaroni Spiral");
-    const t = checkoutTotals({ lines: [line(mak, "kg", 0.5)], channel: "retail", discount: 0 });
+    const t = checkoutTotals({ lines: [line(mak, "kg", 0.5)], discount: 0 });
     expect(t.priced[0].qtyBase).toBe(500);
     expect(t.total).toBe(11000);
   });
 
   it("diskon tidak bisa melebihi subtotal", async () => {
     const mak = await byName("Makaroni Spiral");
-    const t = checkoutTotals({ lines: [line(mak, "kg", 1)], channel: "retail", discount: 999999 });
+    const t = checkoutTotals({ lines: [line(mak, "kg", 1)], discount: 999999 });
     expect(t.total).toBe(0);
   });
 });
@@ -66,7 +66,7 @@ describe("harga", () => {
 describe("penjualan & stok", () => {
   it("wajib buka shift dulu", async () => {
     const mak = await byName("Makaroni Spiral");
-    await expect(checkout({ lines: [line(mak, "kg", 1)], channel: "retail", discount: 0, paymentMethod: "tunai", paid: 50000 }))
+    await expect(checkout({ lines: [line(mak, "kg", 1)], discount: 0, paymentMethod: "tunai", paid: 50000 }))
       .rejects.toThrow(/shift/i);
   });
 
@@ -76,7 +76,7 @@ describe("penjualan & stok", () => {
     const before = mak.stock_base;
     const id = await checkout({
       lines: [line(mak, "kg", 2), line(mak, "bal 5 kg", 1)],
-      channel: "retail",
+      
       discount: 1000,
       paymentMethod: "tunai",
       paid: 200000,
@@ -95,7 +95,7 @@ describe("penjualan & stok", () => {
   it("menolak stok kurang, kecuali stok minus diizinkan", async () => {
     await openShift("Irfan", 0);
     const selai = await byName("Selai Nanas"); // stok 7 pcs
-    const input = { lines: [line(selai, "dus isi 10", 1)], channel: "retail" as const, discount: 0, paymentMethod: "qris" as const, paid: 0 };
+    const input = { lines: [line(selai, "dus isi 10", 1)], discount: 0, paymentMethod: "qris" as const, paid: 0 };
     await expect(checkout(input)).rejects.toThrow(/tidak cukup/);
     await saveSettings({ allow_negative_stock: "1" });
     await checkout(input);
@@ -105,16 +105,16 @@ describe("penjualan & stok", () => {
   it("uang tunai kurang ditolak, non-tunai dianggap pas", async () => {
     await openShift("Irfan", 0);
     const saus = await byName("Saus Sambal");
-    await expect(checkout({ lines: [line(saus, "botol", 1)], channel: "retail", discount: 0, paymentMethod: "tunai", paid: 1000 }))
+    await expect(checkout({ lines: [line(saus, "botol", 1)], discount: 0, paymentMethod: "tunai", paid: 1000 }))
       .rejects.toThrow(/kurang/);
-    const id = await checkout({ lines: [line(saus, "botol", 1)], channel: "retail", discount: 0, paymentMethod: "transfer", paid: 0 });
+    const id = await checkout({ lines: [line(saus, "botol", 1)], discount: 0, paymentMethod: "transfer", paid: 0 });
     expect((await getSale(id))!.sale.paid).toBe(15000);
   });
 
   it("void mengembalikan stok dan tidak bisa dua kali", async () => {
     await openShift("Irfan", 0);
     const saus = await byName("Saus Sambal");
-    const id = await checkout({ lines: [line(saus, "dus isi 12", 2)], channel: "grosir", discount: 0, paymentMethod: "tunai", paid: 400000 });
+    const id = await checkout({ lines: [line(saus, "dus isi 12", 2)], discount: 0, paymentMethod: "tunai", paid: 400000 });
     expect((await byName("Saus Sambal")).stock_base).toBe(64 - 24);
     await voidSale(id, "salah input");
     expect((await byName("Saus Sambal")).stock_base).toBe(64);
@@ -126,7 +126,7 @@ describe("penjualan & stok", () => {
     await openShift("Irfan", 0);
     const saus = await byName("Saus Sambal");
     const first = await nextInvoiceNo();
-    await checkout({ lines: [line(saus, "botol", 1)], channel: "retail", discount: 0, paymentMethod: "qris", paid: 0 });
+    await checkout({ lines: [line(saus, "botol", 1)], discount: 0, paymentMethod: "qris", paid: 0 });
     const second = await nextInvoiceNo();
     expect(first.endsWith("-0001")).toBe(true);
     expect(second.endsWith("-0002")).toBe(true);
@@ -154,8 +154,8 @@ describe("shift", () => {
   it("menghitung kas seharusnya dan selisih saat tutup", async () => {
     const shiftId = await openShift("Irfan", 200000);
     const saus = await byName("Saus Sambal");
-    await checkout({ lines: [line(saus, "botol", 2)], channel: "retail", discount: 0, paymentMethod: "tunai", paid: 50000 });
-    await checkout({ lines: [line(saus, "botol", 1)], channel: "retail", discount: 0, paymentMethod: "qris", paid: 0 });
+    await checkout({ lines: [line(saus, "botol", 2)], discount: 0, paymentMethod: "tunai", paid: 50000 });
+    await checkout({ lines: [line(saus, "botol", 1)], discount: 0, paymentMethod: "qris", paid: 0 });
     await addCashMovement(shiftId, "out", 20000, "beli plastik");
     const sum = await shiftSummary(shiftId);
     expect(sum.expectedCash).toBe(200000 + 30000 - 20000);
@@ -173,7 +173,7 @@ describe("produk & laporan", () => {
     await expect(
       saveProduct({
         sku: "", name: "Uji", categoryName: "", base_unit: "pcs", min_stock_base: 0, track_stock: true, active: true,
-        units: [{ name: "pcs", factor: 1, barcode: "2000000000147", price_retail: 1000, price_wholesale: 0, wholesale_min_qty: 0, is_default: true }],
+        units: [{ name: "pcs", factor: 1, barcode: "2000000000147", price_retail: 1000, is_default: true }],
       }),
     ).rejects.toThrow(/sudah dipakai/);
   });
@@ -181,11 +181,11 @@ describe("produk & laporan", () => {
   it("edit produk: satuan dihapus jadi nonaktif, transaksi lama tetap utuh", async () => {
     await openShift("Irfan", 0);
     const saus = await byName("Saus Sambal");
-    const id = await checkout({ lines: [line(saus, "dus isi 12", 1)], channel: "retail", discount: 0, paymentMethod: "qris", paid: 0 });
+    const id = await checkout({ lines: [line(saus, "dus isi 12", 1)], discount: 0, paymentMethod: "qris", paid: 0 });
     const botol = saus.units.find((u) => u.name === "botol")!;
     await saveProduct({
       id: saus.id, sku: "", name: saus.name, categoryName: "Saus", base_unit: "pcs", min_stock_base: 24, track_stock: true, active: true,
-      units: [{ id: botol.id, name: "botol", factor: 1, barcode: botol.barcode ?? "", price_retail: 16000, price_wholesale: 14000, wholesale_min_qty: 6, is_default: true }],
+      units: [{ id: botol.id, name: "botol", factor: 1, barcode: botol.barcode ?? "", price_retail: 16000, is_default: true }],
     });
     expect((await byName("Saus Sambal")).units.map((u) => u.name)).toEqual(["botol"]);
     expect((await getSale(id))!.items[0].unit_name).toBe("dus isi 12");
@@ -194,8 +194,8 @@ describe("produk & laporan", () => {
   it("laporan menghitung omzet & laba dan mengabaikan void", async () => {
     await openShift("Irfan", 0);
     const saus = await byName("Saus Sambal");
-    await checkout({ lines: [line(saus, "botol", 2)], channel: "retail", discount: 0, paymentMethod: "qris", paid: 0 });
-    const v = await checkout({ lines: [line(saus, "botol", 1)], channel: "retail", discount: 0, paymentMethod: "qris", paid: 0 });
+    await checkout({ lines: [line(saus, "botol", 2)], discount: 0, paymentMethod: "qris", paid: 0 });
+    const v = await checkout({ lines: [line(saus, "botol", 1)], discount: 0, paymentMethod: "qris", paid: 0 });
     await voidSale(v, "batal");
     const r = await salesReport(todayLocal(), todayLocal());
     expect(r.totals.n).toBe(1);

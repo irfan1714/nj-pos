@@ -12,6 +12,7 @@ import { nowLocal } from "../lib/time";
  *  - `stock_movements` adalah buku besar stok: hanya ditambah, tidak pernah diedit.
  *    `products.stock_base` hanyalah cache yang selalu diperbarui di transaksi yang sama.
  *  - Harga & HPP disalin ke `sale_items`, jadi nota lama tidak berubah kalau harga master diubah.
+ *  - Sisa piutang nota = total − (paid − change_amount) − Σ sale_payments yang tidak di-void + Σ sale_refunds.
  */
 export const MIGRATIONS: { version: number; name: string; sql: string[] }[] = [
   {
@@ -129,15 +130,141 @@ export const MIGRATIONS: { version: number; name: string; sql: string[] }[] = [
       `CREATE INDEX idx_moves_product ON stock_movements(product_id, created_at)`,
     ],
   },
+  {
+    version: 2,
+    name: "fase 2: pelanggan, harga khusus, piutang, pengiriman",
+    sql: [
+      `CREATE TABLE customers (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL,
+        phone      TEXT,
+        address    TEXT,
+        note       TEXT,
+        active     INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_customers_name ON customers(name)`,
+      // Harga khusus per pelanggan per satuan jual. Tidak ada baris = pakai harga umum.
+      `CREATE TABLE customer_prices (
+        customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+        unit_id     INTEGER NOT NULL REFERENCES product_units(id) ON DELETE CASCADE,
+        price       INTEGER NOT NULL CHECK (price >= 0),
+        updated_at  TEXT NOT NULL,
+        PRIMARY KEY (customer_id, unit_id)
+      )`,
+      // Harga grosir per minimal qty diganti harga khusus pelanggan.
+      `ALTER TABLE product_units DROP COLUMN price_wholesale`,
+      `ALTER TABLE product_units DROP COLUMN wholesale_min_qty`,
+      // sales.channel sekarang: 'retail' = pembeli umum, 'grosir' = pelanggan terdaftar.
+      // sales.status 'paid' = transaksi selesai (belum tentu lunas, lihat sisa piutang).
+      `ALTER TABLE sales ADD COLUMN customer_id INTEGER REFERENCES customers(id)`,
+      `ALTER TABLE sales ADD COLUMN fulfillment TEXT NOT NULL DEFAULT 'toko' CHECK (fulfillment IN ('toko','kirim'))`,
+      `ALTER TABLE sales ADD COLUMN ship_address TEXT`,
+      `ALTER TABLE sales ADD COLUMN due_date TEXT`,
+      `CREATE INDEX idx_sales_customer ON sales(customer_id)`,
+      // Pembayaran piutang (cicilan / pelunasan) setelah nota dibuat. Append-only; salah input di-void.
+      `CREATE TABLE sale_payments (
+        id          TEXT PRIMARY KEY,
+        sale_id     TEXT NOT NULL REFERENCES sales(id),
+        customer_id INTEGER REFERENCES customers(id),
+        shift_id    TEXT REFERENCES cash_shifts(id),
+        created_at  TEXT NOT NULL,
+        method      TEXT NOT NULL CHECK (method IN ('tunai','qris','transfer')),
+        amount      INTEGER NOT NULL CHECK (amount > 0),
+        cashier     TEXT,
+        note        TEXT,
+        status      TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok','void')),
+        void_reason TEXT,
+        voided_at   TEXT
+      )`,
+      `CREATE INDEX idx_payments_sale ON sale_payments(sale_id)`,
+      `CREATE INDEX idx_payments_shift ON sale_payments(shift_id)`,
+    ],
+  },
+  {
+    version: 3,
+    name: "diskon per barang",
+    sql: [
+      // line_total sekarang = harga × qty − discount (discount = potongan per satuan × qty). Nota lama: 0.
+      `ALTER TABLE sale_items ADD COLUMN discount INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE sale_items ADD COLUMN discount_pct REAL NOT NULL DEFAULT 0`,
+    ],
+  },
+  {
+    version: 4,
+    name: "edit / revisi nota",
+    sql: [
+      // Nota bisa direvisi di tempat (nomor tetap). Isi sebelum revisi disimpan utuh di sale_revisions.
+      `ALTER TABLE sales ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE sales ADD COLUMN revised_at TEXT`,
+      `CREATE TABLE sale_revisions (
+        id          TEXT PRIMARY KEY,
+        sale_id     TEXT NOT NULL REFERENCES sales(id),
+        revision    INTEGER NOT NULL,
+        revised_at  TEXT NOT NULL,
+        cashier     TEXT,
+        reason      TEXT NOT NULL,
+        before_json TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_revisions_sale ON sale_revisions(sale_id)`,
+      // Uang dikembalikan ke pembeli (mis. revisi membuat total turun). Mengurangi uang masuk.
+      `CREATE TABLE sale_refunds (
+        id         TEXT PRIMARY KEY,
+        sale_id    TEXT NOT NULL REFERENCES sales(id),
+        shift_id   TEXT REFERENCES cash_shifts(id),
+        created_at TEXT NOT NULL,
+        method     TEXT NOT NULL CHECK (method IN ('tunai','qris','transfer')),
+        amount     INTEGER NOT NULL CHECK (amount > 0),
+        cashier    TEXT,
+        note       TEXT
+      )`,
+      `CREATE INDEX idx_refunds_sale ON sale_refunds(sale_id)`,
+      `CREATE INDEX idx_refunds_shift ON sale_refunds(shift_id)`,
+    ],
+  },
+  {
+    version: 5,
+    name: "nota ditahan disimpan",
+    sql: [
+      // Keranjang yang ditahan (belum jadi transaksi): tidak memotong stok, tidak masuk laporan.
+      // Boleh dihapus karena belum pernah jadi nota. Isi barang disimpan sebagai JSON referensi produk/satuan.
+      `CREATE TABLE held_carts (
+        id            TEXT PRIMARY KEY,
+        created_at    TEXT NOT NULL,
+        cashier       TEXT,
+        customer_id   INTEGER REFERENCES customers(id),
+        customer_name TEXT,
+        fulfillment   TEXT NOT NULL DEFAULT 'toko',
+        ship_address  TEXT,
+        discount      INTEGER NOT NULL DEFAULT 0,
+        note          TEXT,
+        total         INTEGER NOT NULL DEFAULT 0,
+        item_count    INTEGER NOT NULL DEFAULT 0,
+        lines_json    TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_held_created ON held_carts(created_at)`,
+    ],
+  },
 ];
 
 export const DEFAULT_SETTINGS: Record<string, string> = {
   store_name: "NOVAL JAYA",
+  /** Boleh banyak baris (Enter) supaya alamat panjang rapi di struk. */
   store_address: "",
   store_phone: "",
   receipt_footer: "Terima kasih atas kunjungan Anda",
+  /** Lebar kertas struk: "58" atau "80" (mm). */
+  receipt_width: "58",
   allow_negative_stock: "0",
   invoice_prefix: "NJ",
+  /** Kertas faktur & surat jalan: "A4" atau "A5" (A5 landscape). */
+  invoice_paper: "A4",
+  /** Info rekening di faktur, boleh banyak baris. */
+  invoice_bank: "",
+  invoice_note: "Barang yang sudah dibeli tidak dapat dikembalikan kecuali ada perjanjian.",
+  /** Boleh membuka & mengedit nota yang sudah selesai. Nanti dibatasi per role (Fase 6). */
+  allow_sale_edit: "1",
 };
 
 export async function migrate(db: Db) {

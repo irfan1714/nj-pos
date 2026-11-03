@@ -33,19 +33,53 @@ export default function Pengaturan() {
       <PageHeader title="Pengaturan" />
 
       <section className="panel p-5">
-        <h2 className="font-bold">Toko & struk</h2>
+        <h2 className="font-bold">Toko & dokumen</h2>
         <div className="mt-4 grid grid-cols-2 gap-3">
           <Field id="st-name" label="Nama toko" value={f.store_name} onChange={(v) => set("store_name", v)} />
           <Field id="st-phone" label="No. telepon / WA" value={f.store_phone} onChange={(v) => set("store_phone", v)} />
           <div className="col-span-2">
-            <Field id="st-addr" label="Alamat" value={f.store_address} onChange={(v) => set("store_address", v)} />
+            <label className="label" htmlFor="st-addr">Alamat (tekan Enter untuk pindah baris, tampil sama persis di struk & faktur)</label>
+            <textarea id="st-addr" className="input min-h-20" value={f.store_address} onChange={(e) => set("store_address", e.target.value)} />
           </div>
           <Field id="st-pre" label="Awalan nomor nota" value={f.invoice_prefix} onChange={(v) => set("invoice_prefix", v.toUpperCase().replace(/[^A-Z0-9]/g, ""))} />
+          <div>
+            <label className="label" htmlFor="st-rw">Lebar kertas struk</label>
+            <select id="st-rw" className="input" value={f.receipt_width} onChange={(e) => set("receipt_width", e.target.value)}>
+              <option value="58">58 mm (printer kecil)</option>
+              <option value="80">80 mm</option>
+            </select>
+          </div>
           <div className="col-span-2">
             <label className="label" htmlFor="st-foot">Pesan di bawah struk</label>
             <textarea id="st-foot" className="input min-h-20" value={f.receipt_footer} onChange={(e) => set("receipt_footer", e.target.value)} />
           </div>
         </div>
+
+        <h3 className="mt-6 font-bold">Faktur & surat jalan (pesanan kirim)</h3>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <div>
+            <label className="label" htmlFor="st-paper">Ukuran kertas</label>
+            <select id="st-paper" className="input" value={f.invoice_paper} onChange={(e) => set("invoice_paper", e.target.value)}>
+              <option value="A4">A4 tegak</option>
+              <option value="A5">A5 mendatar (setengah A4)</option>
+            </select>
+          </div>
+          <div className="col-span-2">
+            <label className="label" htmlFor="st-bank">Rekening untuk transfer (boleh beberapa baris)</label>
+            <textarea id="st-bank" className="input min-h-16" placeholder={"BCA 1234567890 a.n. Noval\nBRI 0987654321 a.n. Noval"} value={f.invoice_bank} onChange={(e) => set("invoice_bank", e.target.value)} />
+          </div>
+          <div className="col-span-2">
+            <label className="label" htmlFor="st-inote">Catatan di bawah faktur</label>
+            <textarea id="st-inote" className="input min-h-16" value={f.invoice_note} onChange={(e) => set("invoice_note", e.target.value)} />
+          </div>
+        </div>
+        <label className="mt-4 flex items-start gap-2">
+          <input type="checkbox" className="mt-1" checked={f.allow_sale_edit === "1"} onChange={(e) => set("allow_sale_edit", e.target.checked ? "1" : "0")} />
+          <span>
+            Izinkan edit nota yang sudah selesai
+            <span className="block text-ink-soft">Dari Penjualan → Riwayat → Edit. Versi lama tetap tersimpan, stok & selisih uang dicatat otomatis. Nanti dibatasi per role.</span>
+          </span>
+        </label>
         <label className="mt-4 flex items-start gap-2">
           <input type="checkbox" className="mt-1" checked={f.allow_negative_stock === "1"} onChange={(e) => set("allow_negative_stock", e.target.checked ? "1" : "0")} />
           <span>

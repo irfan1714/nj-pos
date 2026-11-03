@@ -112,7 +112,12 @@ export function MoneyInput({
         placeholder={placeholder}
         value={value ? value.toLocaleString("id-ID") : ""}
         onChange={(e) => onChange(parseRupiah(e.target.value))}
-        onKeyDown={(e) => e.key === "Enter" && onEnter?.()}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || !onEnter) return;
+          // Cegah Enter yang sama ikut "mengklik" tombol di modal berikutnya yang langsung fokus.
+          e.preventDefault();
+          onEnter();
+        }}
       />
     </div>
   );

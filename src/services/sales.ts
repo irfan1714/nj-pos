@@ -1,19 +1,32 @@
 import { db, type Stmt } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
-import { priceCart } from "./pricing";
+import { customerPriceStmt, getCustomer, getCustomerPrices, SALE_BALANCE_SQL } from "./customers";
+import { NO_PRICES, priceCart, type PriceMap } from "./pricing";
 import { getSettings } from "./settings";
 import { currentShift } from "./shifts";
 import { stockMoveStmts } from "./stock";
-import type { CartLine, Channel, PaymentMethod, Sale, SaleItem } from "./types";
+import type { CartLine, Customer, Fulfillment, PaymentMethod, Sale, SaleItem, SalePayment, SaleRefund } from "./types";
 
 export interface CheckoutInput {
   lines: CartLine[];
-  channel: Channel;
   discount: number;
   paymentMethod: PaymentMethod;
+  /** Uang yang diterima sekarang. Tunai boleh lebih (kembalian). */
   paid: number;
+  /** Pelanggan terdaftar. Kosong = pembeli umum (harga umum, tidak bisa tempo). */
+  customerId?: number | null;
+  /** Nama pembeli umum (opsional, hanya untuk catatan). */
   customerName?: string;
+  fulfillment?: Fulfillment;
+  /** Alamat kirim; kosong = alamat pelanggan. */
+  shipAddress?: string;
+  /** Tempo / bayar sebagian: sisa tagihan jadi piutang pelanggan. */
+  credit?: boolean;
+  /** Jatuh tempo (YYYY-MM-DD). Kosong = tidak ditentukan (mis. bayar saat pesanan berikutnya). */
+  dueDate?: string | null;
+  /** Simpan harga manual di nota ini sebagai harga khusus pelanggan. */
+  rememberPrices?: boolean;
   note?: string;
 }
 
@@ -30,8 +43,8 @@ export async function nextInvoiceNo(at = nowLocal()) {
   return prefix + String(n).padStart(4, "0");
 }
 
-export function checkoutTotals(input: Pick<CheckoutInput, "lines" | "channel" | "discount">) {
-  const { priced, subtotal } = priceCart(input.lines, input.channel);
+export function checkoutTotals(input: Pick<CheckoutInput, "lines" | "discount"> & { prices?: PriceMap }) {
+  const { priced, subtotal } = priceCart(input.lines, input.prices ?? NO_PRICES);
   const discount = Math.min(Math.max(0, Math.round(input.discount)), subtotal);
   return { priced, subtotal, discount, total: subtotal - discount };
 }
@@ -48,11 +61,25 @@ export async function checkout(input: CheckoutInput): Promise<string> {
   const shift = await currentShift();
   if (!shift) throw new Error("Buka shift dulu sebelum transaksi");
 
-  const { priced, subtotal, discount, total } = checkoutTotals(input);
+  let customer: Customer | undefined;
+  if (input.customerId) {
+    customer = await getCustomer(input.customerId);
+    if (!customer) throw new Error("Pelanggan tidak ditemukan");
+  }
+  const fulfillment: Fulfillment = input.fulfillment ?? "toko";
+  if (fulfillment === "kirim" && !customer) throw new Error("Pesanan kirim wajib memilih pelanggan");
+  if (input.credit && !customer) throw new Error("Tempo / hutang wajib memilih pelanggan terdaftar");
+
+  const prices = await getCustomerPrices(customer?.id);
+  const { priced, subtotal, discount, total } = checkoutTotals({ lines: input.lines, discount: input.discount, prices });
   const paid = Math.round(input.paid);
-  if (input.paymentMethod === "tunai" && paid < total) throw new Error("Uang bayar kurang");
-  const paidFinal = input.paymentMethod === "tunai" ? paid : total;
-  const change = paidFinal - total;
+  if (paid < 0) throw new Error("Nominal bayar tidak valid");
+  const cash = input.paymentMethod === "tunai";
+  if (!input.credit && cash && paid < total) throw new Error("Uang bayar kurang");
+  // Non-tunai: tanpa tempo dianggap pas; dengan tempo dicatat sesuai nominal (maks. total).
+  const paidFinal = cash ? paid : input.credit ? Math.min(paid, total) : total;
+  const change = Math.max(0, paidFinal - total);
+  const balance = total - (paidFinal - change);
 
   // Cek stok (gabungkan qty per produk karena satu produk bisa dijual dengan beberapa satuan).
   const settings = await getSettings();
@@ -82,20 +109,26 @@ export async function checkout(input: CheckoutInput): Promise<string> {
 
   const stmts: Stmt[] = [
     {
-      sql: `INSERT INTO sales(id, invoice_no, shift_id, channel, customer_name, cashier, created_at, subtotal, discount, total,
-              payment_method, paid, change_amount, cost_total, status, note)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?)`,
-      params: [saleId, invoiceNo, shift.id, input.channel, input.customerName?.trim() || null, shift.cashier, at,
-        subtotal, discount, total, input.paymentMethod, paidFinal, change, costTotal, input.note?.trim() || null],
+      sql: `INSERT INTO sales(id, invoice_no, shift_id, channel, customer_id, customer_name, fulfillment, ship_address, due_date,
+              cashier, created_at, subtotal, discount, total, payment_method, paid, change_amount, cost_total, status, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?)`,
+      params: [saleId, invoiceNo, shift.id, customer ? "grosir" : "retail", customer?.id ?? null,
+        customer?.name ?? (input.customerName?.trim() || null), fulfillment,
+        fulfillment === "kirim" ? input.shipAddress?.trim() || customer?.address || null : null,
+        balance > 0 ? input.dueDate || null : null,
+        shift.cashier, at, subtotal, discount, total, input.paymentMethod, paidFinal, change, costTotal, input.note?.trim() || null],
     },
   ];
+  if (customer && input.rememberPrices) {
+    for (const p of priced) if (p.type === "manual") stmts.push(customerPriceStmt(customer.id, p.line.unit.id, p.price, at));
+  }
   for (const p of priced) {
     stmts.push({
       sql: `INSERT INTO sale_items(id, sale_id, product_id, unit_id, product_name, unit_name, qty, factor, qty_base,
-              price_type, unit_price, line_total, cost_total)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              price_type, unit_price, discount, discount_pct, line_total, cost_total)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [newId(), saleId, p.line.product.id, p.line.unit.id, p.line.product.name, p.line.unit.name, p.line.qty,
-        p.line.unit.factor, p.qtyBase, p.type, p.price, p.lineTotal, p.costTotal],
+        p.line.unit.factor, p.qtyBase, p.type, p.price, p.discount, p.discountPct, p.lineTotal, p.costTotal],
     });
     if (p.line.product.track_stock) {
       stmts.push(
@@ -107,27 +140,36 @@ export async function checkout(input: CheckoutInput): Promise<string> {
   return saleId;
 }
 
+export type SaleWithBalance = Sale & { balance: number };
+
 export async function getSale(id: string) {
-  const [sale] = await db().select<Sale>("SELECT * FROM sales WHERE id = ?", [id]);
+  const [sale] = await db().select<SaleWithBalance>(`SELECT s.*, ${SALE_BALANCE_SQL} AS balance FROM sales s WHERE s.id = ?`, [id]);
   if (!sale) return undefined;
   const items = await db().select<SaleItem>("SELECT * FROM sale_items WHERE sale_id = ? ORDER BY rowid", [id]);
-  return { sale, items };
+  const payments = await db().select<SalePayment>("SELECT * FROM sale_payments WHERE sale_id = ? ORDER BY created_at", [id]);
+  const refunds = await db().select<SaleRefund>("SELECT * FROM sale_refunds WHERE sale_id = ? ORDER BY created_at", [id]);
+  const customer = sale.customer_id ? await getCustomer(sale.customer_id) : undefined;
+  return { sale, items, payments, refunds, customer };
 }
 
-export async function listSales(opts: { from: string; to: string; search?: string; status?: "paid" | "void" | "" }) {
-  const where = ["substr(created_at, 1, 10) BETWEEN ? AND ?"];
+export type SaleDoc = NonNullable<Awaited<ReturnType<typeof getSale>>>;
+
+export async function listSales(opts: { from: string; to: string; search?: string; status?: "paid" | "void" | "unpaid" | "" }) {
+  const where = ["substr(s.created_at, 1, 10) BETWEEN ? AND ?"];
   const params: (string | number)[] = [opts.from, opts.to];
-  if (opts.status) {
-    where.push("status = ?");
+  if (opts.status === "unpaid") where.push(`s.status = 'paid' AND ${SALE_BALANCE_SQL} > 0`);
+  else if (opts.status) {
+    where.push("s.status = ?");
     params.push(opts.status);
   }
   if (opts.search?.trim()) {
-    where.push("(invoice_no LIKE ? OR customer_name LIKE ?)");
-    params.push(`%${opts.search.trim()}%`, `%${opts.search.trim()}%`);
+    const q = `%${opts.search.trim()}%`;
+    where.push("(s.invoice_no LIKE ? OR s.customer_name LIKE ? OR s.note LIKE ?)");
+    params.push(q, q, q);
   }
-  return db().select<Sale & { item_count: number }>(
-    `SELECT s.*, (SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = s.id) AS item_count
-     FROM sales s WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT 500`,
+  return db().select<SaleWithBalance & { item_count: number }>(
+    `SELECT s.*, ${SALE_BALANCE_SQL} AS balance, (SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = s.id) AS item_count
+     FROM sales s WHERE ${where.join(" AND ")} ORDER BY s.created_at DESC LIMIT 500`,
     params,
   );
 }
@@ -145,6 +187,9 @@ export async function voidSale(id: string, reason: string) {
   const shift = await currentShift();
   if (!shift || shift.id !== data.sale.shift_id)
     throw new Error("Hanya transaksi di shift yang sedang buka yang bisa dibatalkan");
+  if (data.payments.some((p) => p.status === "ok"))
+    throw new Error("Nota ini sudah ada pembayaran piutang. Batalkan pembayarannya dulu.");
+  if (data.refunds.length) throw new Error("Nota ini sudah ada pengembalian uang dari revisi, tidak bisa dibatalkan.");
 
   const at = nowLocal();
   const stmts: Stmt[] = [
@@ -153,9 +198,10 @@ export async function voidSale(id: string, reason: string) {
       params: [reason.trim(), at, id],
     },
   ];
-  // Balikkan persis pergerakan stok yang dicatat saat transaksi ini terjadi.
+  // Balikkan pergerakan stok bersih nota ini (termasuk koreksi dari revisi), per produk.
   const moves = await db().select<{ product_id: number; qty_base: number }>(
-    "SELECT product_id, qty_base FROM stock_movements WHERE ref_type = 'sale' AND ref_id = ? AND type = 'sale'",
+    `SELECT product_id, SUM(qty_base) AS qty_base FROM stock_movements WHERE ref_type = 'sale' AND ref_id = ?
+     GROUP BY product_id HAVING SUM(qty_base) <> 0`,
     [id],
   );
   for (const m of moves) {

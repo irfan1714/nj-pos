@@ -7,15 +7,16 @@ Stack: **Tauri 2 + React 18 + TypeScript + Tailwind + SQLite**.
 
 | Menu | Fitur |
 |---|---|
-| **Kasir** | Scan barcode / cari nama, katalog per kategori, mode **harga eceran / grosir** (F4), harga grosir otomatis kalau qty ≥ minimal grosir, ubah harga manual, qty desimal (0,5 kg), satuan bisa diganti per baris, diskon nota, tahan & lanjutkan transaksi, bayar tunai/QRIS/transfer, kembalian, cetak struk 58 mm |
-| **Produk** | Banyak satuan jual per produk (100 g / kg / bal 5 kg, botol / dus isi 12) dengan konversi ke satuan dasar, barcode per satuan, harga eceran + grosir + minimal grosir, stok minimum, margin otomatis |
+| **Kasir** | Scan barcode / cari nama, katalog per kategori, pilih **pelanggan** (F3) → harga khusus pelanggan otomatis, **di toko / kirim** (F4), ubah harga manual (bisa langsung disimpan jadi harga khusus), qty desimal (0,5 kg), satuan bisa diganti per baris, diskon nota, tahan & lanjutkan transaksi, bayar tunai/QRIS/transfer, **tempo / DP / hutang**, cetak struk, faktur, surat jalan |
+| **Pelanggan** | Data toko langganan (alamat multi-baris), harga khusus per satuan jual, daftar nota belum lunas, terima pembayaran piutang (otomatis nota terlama dulu), batalkan pembayaran, cetak rekap tagihan & laporan piutang |
+| **Produk** | Banyak satuan jual per produk (100 g / kg / bal 5 kg, botol / dus isi 12) dengan konversi ke satuan dasar, barcode per satuan, harga umum, stok minimum, margin otomatis |
 | **Stok** | Barang masuk (modal rata-rata dihitung ulang), stok opname dengan selisih, kartu stok per produk, daftar "perlu belanja", nilai stok |
-| **Riwayat** | Daftar transaksi per tanggal, detail + pratinjau struk, cetak ulang, batalkan transaksi (stok kembali otomatis) |
+| **Penjualan → Riwayat** | Satu tab dengan Kasir. Daftar transaksi per tanggal, cari no. nota / pelanggan / keterangan, filter belum lunas, detail + pratinjau struk / faktur / surat jalan, cetak ulang, batalkan transaksi, **edit nota yang sudah selesai** (versi lama tersimpan, stok & selisih uang dikoreksi otomatis) |
 | **Shift** | Buka shift (modal awal), kas masuk/keluar, tutup shift dengan hitung uang laci (blind count) dan selisih |
-| **Laporan** | Omzet, laba kotor, margin, grafik harian, produk terlaris, eceran vs grosir, metode bayar |
-| **Pengaturan** | Profil toko & struk, awalan nomor nota, izinkan stok minus, backup database, cek konsistensi stok |
+| **Laporan** | Omzet, laba kotor, margin, grafik harian, produk terlaris, umum vs pelanggan, di toko vs kirim, uang masuk per metode, piutang per pelanggan, rentang tanggal bebas, **cetak A4** |
+| **Pengaturan** | Profil toko (alamat multi-baris), lebar struk 58/80 mm, kertas faktur A4/A5, rekening transfer, catatan faktur, awalan nomor nota, izinkan stok minus, backup database, cek konsistensi stok |
 
-Shortcut kasir: **F2** cari/scan · **F4** ganti eceran/grosir · **F12** bayar · **Enter** di kolom uang = selesaikan.
+Shortcut kasir: **F1** pilih satuan · **F2** cari/scan · **F3** pilih pelanggan · **F4** keterangan nota · **F7** diskon nota · **F8** bayar · **F9** tahan · **F10** lanjutkan ditahan · **F12** di toko / kirim · **Enter** qty → satuan → harga → barang baru · **panah** pindah sel · **Del** hapus barang.
 
 ## Menjalankan
 
@@ -47,7 +48,7 @@ src/
   db/seed.ts          data contoh
   services/           SEMUA logika bisnis (harga, checkout, stok, shift, laporan)
   pages/              layar UI, hanya memanggil services
-  components/         modal, toast, input rupiah, struk
+  components/         modal, toast, input rupiah, template cetak (struk, faktur, surat jalan, laporan)
   __tests__/          test services pakai SQLite in-memory
 src-tauri/            shell desktop (Rust), cukup memasang plugin SQL
 ```
@@ -69,4 +70,4 @@ src-tauri/            shell desktop (Rust), cukup memasang plugin SQL
 - Belum ada master pelanggan, piutang, PO & hutang supplier, retur, pengiriman/surat jalan.
 - Transaksi yang ditahan tersimpan di memori (hilang kalau aplikasi ditutup).
 - Satu komputer. Untuk beberapa kasir sekaligus perlu satu PC jadi server atau pindah ke PostgreSQL; cukup ganti `driver.ts`.
-- Cetak struk lewat dialog print OS (pilih printer thermal 58 mm). Cetak langsung ESC/POS tanpa dialog bisa ditambah lewat perintah Rust.
+- Cetak lewat dialog print OS: struk ke printer thermal 58/80 mm, faktur/surat jalan/laporan ke printer A4/A5. Cetak langsung ESC/POS tanpa dialog bisa ditambah lewat perintah Rust.

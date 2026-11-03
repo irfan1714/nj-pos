@@ -67,9 +67,15 @@ export default function Shift() {
           <div className="grid grid-cols-4 gap-3">
             <Stat label="Uang awal" value={rupiah(sum.shift.opening_cash)} />
             <Stat label={`Penjualan (${sum.salesCount} nota)`} value={rupiah(sum.total)} />
-            <Stat label="Tunai · QRIS · Transfer" value={`${short(sum.byMethod.tunai)} · ${short(sum.byMethod.qris)} · ${short(sum.byMethod.transfer)}`} />
+            <Stat label="Uang masuk: Tunai · QRIS · Transfer" value={`${short(sum.byMethod.tunai)} · ${short(sum.byMethod.qris)} · ${short(sum.byMethod.transfer)}`} />
             <Stat label="Uang seharusnya di laci" value={rupiah(sum.expectedCash)} tone="good" />
           </div>
+          {(sum.newCredit > 0 || sum.receivablePaid > 0) && (
+            <p className="mt-2 text-ink-soft">
+              Piutang baru (belum dibayar) <b className="num text-ink">{rupiah(sum.newCredit)}</b> · Pembayaran piutang masuk{" "}
+              <b className="num text-ink">{rupiah(sum.receivablePaid)}</b> (sudah termasuk di uang masuk)
+            </p>
+          )}
 
           <div className="mt-5 grid grid-cols-[1fr_380px] gap-5">
             <div className="panel overflow-hidden">

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Empty, PageHeader, Stat } from "../components/ui";
-import { salesReport } from "../services/reports";
+import { Printer } from "lucide-react";
+import { Empty, PageHeader, Stat, errText, useToast } from "../components/ui";
+import { printReceivables, printSalesReport } from "../components/ReportPrint";
+import { salesReport, totalReceivable } from "../services/reports";
+import { receivablesSummary, type ReceivableRow } from "../services/receivables";
 import { rupiah } from "../lib/format";
 import { addDays, todayLocal } from "../lib/time";
 
@@ -17,11 +20,19 @@ const presets = () => {
 };
 
 export default function Laporan() {
+  const toast = useToast();
   const [range, setRange] = useState(() => presets()[1]);
+  const [custom, setCustom] = useState(false);
   const [r, setR] = useState<Report>();
+  const [receivable, setReceivable] = useState(0);
+  const [debts, setDebts] = useState<ReceivableRow[]>([]);
   useEffect(() => {
     void salesReport(range.from, range.to).then(setR);
   }, [range]);
+  useEffect(() => {
+    void totalReceivable().then(setReceivable);
+    void receivablesSummary().then(setDebts);
+  }, []);
 
   const days = useMemo(() => {
     if (!r) return [];
@@ -45,21 +56,38 @@ export default function Laporan() {
           {presets().map((p) => (
             <button
               key={p.label}
-              onClick={() => setRange(p)}
-              className={`rounded-md px-3 py-1.5 text-sm font-semibold ${range.label === p.label ? "bg-ink text-white" : "text-ink-soft hover:text-ink"}`}
+              onClick={() => { setRange(p); setCustom(false); }}
+              className={`rounded-md px-3 py-1.5 text-sm font-semibold ${!custom && range.label === p.label ? "bg-ink text-white" : "text-ink-soft hover:text-ink"}`}
             >
               {p.label}
             </button>
           ))}
+          <button
+            onClick={() => setCustom(true)}
+            className={`rounded-md px-3 py-1.5 text-sm font-semibold ${custom ? "bg-ink text-white" : "text-ink-soft hover:text-ink"}`}
+          >
+            Pilih tanggal
+          </button>
         </div>
+        {custom && (
+          <div className="flex items-center gap-1.5">
+            <input type="date" className="input w-40 py-1.5" aria-label="Dari" value={range.from} onChange={(e) => e.target.value && setRange({ label: "custom", from: e.target.value, to: range.to < e.target.value ? e.target.value : range.to })} />
+            <span className="text-ink-mute">–</span>
+            <input type="date" className="input w-40 py-1.5" aria-label="Sampai" value={range.to} min={range.from} onChange={(e) => e.target.value && setRange({ label: "custom", from: range.from, to: e.target.value })} />
+          </div>
+        )}
+        <button className="btn-primary" onClick={() => printSalesReport(range.from, range.to, receivable).catch((e) => toast("error", errText(e)))}>
+          <Printer size={16} /> Cetak laporan
+        </button>
       </PageHeader>
 
-      <div className="grid grid-cols-5 gap-3">
+      <div className="grid grid-cols-6 gap-3">
         <Stat label="Omzet" value={rupiah(t.omzet)} />
         <Stat label="Laba kotor" value={rupiah(t.laba)} tone="good" />
         <Stat label="Margin" value={`${margin.toFixed(1)}%`} />
         <Stat label="Transaksi" value={t.n.toLocaleString("id-ID")} />
         <Stat label="Rata-rata per nota" value={rupiah(t.n ? t.omzet / t.n : 0)} />
+        <Stat label="Piutang berjalan" value={rupiah(receivable)} tone={receivable ? "bad" : undefined} />
       </div>
 
       {t.n === 0 ? (
@@ -123,10 +151,12 @@ export default function Laporan() {
               </table>
             </div>
             <div className="flex flex-col gap-5">
-              <Split title="Eceran vs grosir" rows={r.byChannel.map((c) => ({ label: c.channel === "grosir" ? "Grosir" : "Eceran", n: c.n, v: c.omzet, tone: c.channel === "grosir" ? "bg-kunyit-500" : "bg-pandan-600" }))} />
-              <Split title="Metode bayar" rows={r.byMethod.map((m) => ({ label: m.payment_method === "tunai" ? "Tunai" : m.payment_method === "qris" ? "QRIS" : "Transfer", n: m.n, v: m.omzet, tone: "bg-ink-soft" }))} />
-              {(t.discount > 0 || t.voids > 0) && (
+              <Split title="Pembeli umum vs pelanggan" rows={r.byChannel.map((c) => ({ label: c.channel === "grosir" ? "Pelanggan" : "Umum", n: c.n, v: c.omzet, tone: c.channel === "grosir" ? "bg-kunyit-500" : "bg-pandan-600" }))} />
+              <Split title="Di toko vs kirim" rows={r.byFulfillment.map((c) => ({ label: c.fulfillment === "kirim" ? "Kirim" : "Di toko", n: c.n, v: c.omzet, tone: "bg-ink-soft" }))} />
+              <Split title="Uang masuk per metode" rows={r.byMethod.map((m) => ({ label: m.payment_method === "tunai" ? "Tunai" : m.payment_method === "qris" ? "QRIS" : "Transfer", n: m.n, v: m.omzet, tone: "bg-ink-soft" }))} />
+              {(t.discount > 0 || t.voids > 0 || t.credit > 0) && (
                 <div className="panel px-4 py-3 text-ink-soft">
+                  {t.credit > 0 && <div>Omzet belum dibayar (tempo) {rupiah(t.credit)}</div>}
                   Diskon nota {rupiah(t.discount)} · {t.voids} transaksi dibatalkan
                 </div>
               )}
@@ -134,6 +164,43 @@ export default function Laporan() {
           </div>
         </>
       )}
+
+      <div className="panel mt-5 overflow-hidden">
+        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+          <h2 className="font-bold">Piutang per pelanggan</h2>
+          <button className="btn-outline py-1.5" onClick={() => printReceivables().catch((e) => toast("error", errText(e)))}>
+            <Printer size={15} /> Cetak
+          </button>
+        </div>
+        {debts.length === 0 ? (
+          <Empty title="Tidak ada piutang berjalan" />
+        ) : (
+          <table className="w-full">
+            <thead className="bg-page">
+              <tr>
+                <th className="th">Pelanggan</th>
+                <th className="th text-right">Nota</th>
+                <th className="th">Nota terlama</th>
+                <th className="th">Jatuh tempo terdekat</th>
+                <th className="th text-right">Sisa piutang</th>
+              </tr>
+            </thead>
+            <tbody>
+              {debts.map((d) => (
+                <tr key={d.customer_id}>
+                  <td className="td font-semibold">{d.name}</td>
+                  <td className="td num text-right">{d.invoices}</td>
+                  <td className="td num text-ink-soft">{d.oldest.slice(0, 10).split("-").reverse().join("/")}</td>
+                  <td className={`td num ${d.next_due && d.next_due < todayLocal() ? "font-semibold text-cabai-500" : "text-ink-soft"}`}>
+                    {d.next_due ? d.next_due.split("-").reverse().join("/") : "—"}
+                  </td>
+                  <td className="td num text-right font-semibold text-kunyit-700">{rupiah(d.outstanding)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }

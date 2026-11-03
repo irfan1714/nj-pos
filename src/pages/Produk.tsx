@@ -25,7 +25,7 @@ export default function Produk() {
 
   return (
     <div className="p-6">
-      <PageHeader title="Produk" sub="Satuan, harga eceran & grosir, dan batas stok minimum.">
+      <PageHeader title="Produk" sub="Satuan jual, harga umum, dan batas stok minimum. Harga khusus diatur per pelanggan.">
         <button className="btn-primary" onClick={() => setEditing("new")}>
           <Plus size={16} /> Tambah produk
         </button>
@@ -56,8 +56,7 @@ export default function Produk() {
             <tr>
               <th className="th">Produk</th>
               <th className="th">Satuan jual</th>
-              <th className="th text-right">Eceran</th>
-              <th className="th text-right">Grosir</th>
+              <th className="th text-right">Harga umum</th>
               <th className="th text-right">Stok</th>
               <th className="th text-right">Modal rata-rata</th>
             </tr>
@@ -81,14 +80,6 @@ export default function Produk() {
                   <td className="td num text-right">
                     {p.units.map((u) => (
                       <div key={u.id} className="leading-6">{rupiah(u.price_retail)}</div>
-                    ))}
-                  </td>
-                  <td className="td num text-right">
-                    {p.units.map((u) => (
-                      <div key={u.id} className="leading-6">
-                        {u.price_wholesale ? rupiah(u.price_wholesale) : "—"}
-                        {u.wholesale_min_qty > 0 && <span className="ml-1 text-xs text-kunyit-700">≥{u.wholesale_min_qty}</span>}
-                      </div>
                     ))}
                   </td>
                   <td className={`td num text-right font-semibold ${p.stock_base < 0 ? "text-cabai-500" : low ? "text-kunyit-700" : ""}`}>
@@ -125,7 +116,7 @@ export default function Produk() {
   );
 }
 
-const blankUnit = (): UnitInput => ({ name: "", factor: 1, barcode: "", price_retail: 0, price_wholesale: 0, wholesale_min_qty: 0, is_default: false });
+const blankUnit = (): UnitInput => ({ name: "", factor: 1, barcode: "", price_retail: 0, is_default: false });
 
 function ProductForm({
   product,
@@ -156,8 +147,6 @@ function ProductForm({
             factor: u.factor,
             barcode: u.barcode ?? "",
             price_retail: u.price_retail,
-            price_wholesale: u.price_wholesale,
-            wholesale_min_qty: u.wholesale_min_qty,
             is_default: !!u.is_default,
           })),
         }
@@ -240,18 +229,16 @@ function ProductForm({
       </div>
 
       <h3 className="mt-6 font-bold">Satuan jual & harga</h3>
-      <p className="text-ink-soft">Harga grosir otomatis dipakai di mode grosir, atau di mode eceran kalau qty mencapai minimal grosir.</p>
+      <p className="text-ink-soft">Harga umum dipakai untuk pembeli biasa. Pelanggan langganan bisa punya harga khusus sendiri (menu Pelanggan).</p>
       <div className="mt-3 overflow-x-auto rounded-xl ring-1 ring-line">
-        <table className="w-full min-w-[820px]">
+        <table className="w-full min-w-[640px]">
           <thead className="bg-page">
             <tr>
               <th className="th w-8" title="Satuan utama">Utama</th>
               <th className="th">Nama satuan</th>
               <th className="th w-28">Isi ({f.base_unit})</th>
               <th className="th">Barcode</th>
-              <th className="th w-36">Harga eceran</th>
-              <th className="th w-36">Harga grosir</th>
-              <th className="th w-24">Min grosir</th>
+              <th className="th w-40">Harga umum</th>
               <th className="th w-8" />
             </tr>
           </thead>
@@ -269,8 +256,6 @@ function ProductForm({
                     <MoneyInput value={u.price_retail} onChange={(n) => setUnit(i, { price_retail: n })} className="py-1.5" />
                     {margin !== null && <div className={`mt-1 text-xs ${margin < 0 ? "text-cabai-500" : "text-ink-mute"}`}>Margin {margin.toFixed(0)}%</div>}
                   </td>
-                  <td className="td"><MoneyInput value={u.price_wholesale} onChange={(n) => setUnit(i, { price_wholesale: n })} className="py-1.5" /></td>
-                  <td className="td"><input className="input num py-1.5" inputMode="decimal" value={u.wholesale_min_qty || ""} placeholder="—" onChange={(e) => setUnit(i, { wholesale_min_qty: parseQty(e.target.value) })} /></td>
                   <td className="td">
                     <button className="rounded p-1.5 text-ink-mute hover:bg-cabai-50 hover:text-cabai-500 disabled:opacity-30" disabled={f.units.length === 1} onClick={() => set("units", f.units.filter((_, j) => j !== i))} aria-label="Hapus satuan">
                       <Trash2 size={15} />

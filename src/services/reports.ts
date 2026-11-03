@@ -1,4 +1,5 @@
 import { db } from "../db/driver";
+import { SALE_BALANCE_SQL } from "./customers";
 
 export interface DailyRow {
   day: string;
@@ -9,9 +10,10 @@ export interface DailyRow {
 
 export async function salesReport(from: string, to: string) {
   const range = [from, to];
-  const [totals] = await db().select<{ n: number; omzet: number; hpp: number; discount: number; voids: number }>(
+  const [totals] = await db().select<{ n: number; omzet: number; hpp: number; discount: number; voids: number; credit: number }>(
     `SELECT
        SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS n,
+       COALESCE(SUM(CASE WHEN status = 'paid' THEN total - (paid - change_amount) END), 0) AS credit,
        COALESCE(SUM(CASE WHEN status = 'paid' THEN total END), 0) AS omzet,
        COALESCE(SUM(CASE WHEN status = 'paid' THEN cost_total END), 0) AS hpp,
        COALESCE(SUM(CASE WHEN status = 'paid' THEN discount END), 0) AS discount,
@@ -30,9 +32,29 @@ export async function salesReport(from: string, to: string) {
      WHERE status = 'paid' AND substr(created_at, 1, 10) BETWEEN ? AND ? GROUP BY channel`,
     range,
   );
+  const byFulfillment = await db().select<{ fulfillment: string; n: number; omzet: number }>(
+    `SELECT fulfillment, COUNT(*) AS n, SUM(total) AS omzet FROM sales
+     WHERE status = 'paid' AND substr(created_at, 1, 10) BETWEEN ? AND ? GROUP BY fulfillment`,
+    range,
+  );
+  // Uang masuk per metode = dibayar saat nota + pembayaran piutang di rentang ini.
   const byMethod = await db().select<{ payment_method: string; n: number; omzet: number }>(
-    `SELECT payment_method, COUNT(*) AS n, SUM(total) AS omzet FROM sales
-     WHERE status = 'paid' AND substr(created_at, 1, 10) BETWEEN ? AND ? GROUP BY payment_method`,
+    `SELECT payment_method, SUM(n) AS n, SUM(amount) AS omzet FROM (
+       SELECT payment_method, COUNT(*) AS n, SUM(paid - change_amount) AS amount FROM sales
+       WHERE status = 'paid' AND paid - change_amount > 0 AND substr(created_at, 1, 10) BETWEEN ? AND ? GROUP BY payment_method
+       UNION ALL
+       SELECT method, COUNT(*), SUM(amount) FROM sale_payments
+       WHERE status = 'ok' AND substr(created_at, 1, 10) BETWEEN ? AND ? GROUP BY method
+       UNION ALL
+       SELECT method, 0, -SUM(amount) FROM sale_refunds
+       WHERE substr(created_at, 1, 10) BETWEEN ? AND ? GROUP BY method
+     ) GROUP BY payment_method ORDER BY omzet DESC`,
+    [...range, ...range, ...range],
+  );
+  const topCustomers = await db().select<{ customer_id: number; name: string; n: number; omzet: number }>(
+    `SELECT customer_id, MAX(customer_name) AS name, COUNT(*) AS n, SUM(total) AS omzet FROM sales
+     WHERE status = 'paid' AND customer_id IS NOT NULL AND substr(created_at, 1, 10) BETWEEN ? AND ?
+     GROUP BY customer_id ORDER BY omzet DESC LIMIT 10`,
     range,
   );
   // Omzet per produk sebelum diskon nota; diskon nota dilaporkan terpisah di total.
@@ -52,12 +74,24 @@ export async function salesReport(from: string, to: string) {
       discount: totals?.discount ?? 0,
       voids: totals?.voids ?? 0,
       laba: (totals?.omzet ?? 0) - (totals?.hpp ?? 0),
+      /** Bagian omzet di rentang ini yang tidak dibayar saat nota dibuat (jadi piutang). */
+      credit: totals?.credit ?? 0,
     },
     daily,
     byChannel,
+    byFulfillment,
     byMethod,
     topProducts,
+    topCustomers,
   };
+}
+
+/** Total piutang yang masih berjalan saat ini (semua tanggal). */
+export async function totalReceivable() {
+  const [r] = await db().select<{ v: number }>(
+    `SELECT COALESCE(SUM(b), 0) AS v FROM (SELECT ${SALE_BALANCE_SQL} AS b FROM sales s WHERE s.status = 'paid') WHERE b > 0`,
+  );
+  return r?.v ?? 0;
 }
 
 export async function lowStock() {

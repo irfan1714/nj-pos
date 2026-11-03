@@ -1,25 +1,26 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { BarChart3, Boxes, Clock, Package, Receipt, Settings as Gear, ShoppingCart } from "lucide-react";
+import { BarChart3, Boxes, Clock, Package, Settings as Gear, ShoppingCart, Users } from "lucide-react";
 import { useApp } from "./components/app-state";
-import Kasir from "./pages/Kasir";
+import Penjualan from "./pages/Penjualan";
 import Produk from "./pages/Produk";
+import Pelanggan from "./pages/Pelanggan";
 import Stok from "./pages/Stok";
-import Riwayat from "./pages/Riwayat";
 import Shift from "./pages/Shift";
 import Laporan from "./pages/Laporan";
 import Pengaturan from "./pages/Pengaturan";
 
 const PAGES: { id: string; label: string; icon: typeof ShoppingCart; el: ComponentType }[] = [
-  { id: "kasir", label: "Kasir", icon: ShoppingCart, el: Kasir },
+  { id: "penjualan", label: "Penjualan", icon: ShoppingCart, el: Penjualan },
+  { id: "pelanggan", label: "Pelanggan", icon: Users, el: Pelanggan },
   { id: "produk", label: "Produk", icon: Package, el: Produk },
   { id: "stok", label: "Stok", icon: Boxes, el: Stok },
-  { id: "riwayat", label: "Riwayat", icon: Receipt, el: Riwayat },
   { id: "shift", label: "Shift", icon: Clock, el: Shift },
   { id: "laporan", label: "Laporan", icon: BarChart3, el: Laporan },
   { id: "pengaturan", label: "Atur", icon: Gear, el: Pengaturan },
 ];
 
-const fromHash = () => PAGES.find((p) => p.id === location.hash.slice(1))?.id ?? "kasir";
+// "#penjualan/riwayat" → halaman "penjualan" (sub-tab diatur halaman itu sendiri).
+const fromHash = () => PAGES.find((p) => p.id === location.hash.slice(1).split("/")[0])?.id ?? "penjualan";
 
 export default function App() {
   const { settings, shift } = useApp();

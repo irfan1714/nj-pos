@@ -32,8 +32,16 @@ export interface ShiftSummary {
   shift: Shift;
   salesCount: number;
   voidCount: number;
+  /** Total nilai nota (termasuk yang belum dibayar). */
   total: number;
+  /** Uang yang benar-benar diterima per metode: bayar di nota + cicilan piutang. */
   byMethod: Record<string, number>;
+  /** Sisa tagihan nota shift ini yang jadi piutang. */
+  newCredit: number;
+  /** Pembayaran piutang yang diterima di shift ini (semua metode). */
+  receivablePaid: number;
+  /** Uang yang dikembalikan ke pembeli di shift ini (revisi nota). Sudah dikurangkan dari uang masuk. */
+  refunds: number;
   cashSales: number;
   cashIn: number;
   cashOut: number;
@@ -41,13 +49,21 @@ export interface ShiftSummary {
   movements: { id: string; created_at: string; type: "in" | "out"; amount: number; note: string }[];
 }
 
-/** Uang tunai yang seharusnya ada di laci = modal awal + penjualan tunai + kas masuk − kas keluar. */
+/** Uang tunai yang seharusnya ada di laci = modal awal + tunai diterima (nota + cicilan) + kas masuk − kas keluar. */
 export async function shiftSummary(shiftId: string): Promise<ShiftSummary> {
   const [shift] = await db().select<Shift>("SELECT * FROM cash_shifts WHERE id = ?", [shiftId]);
   if (!shift) throw new Error("Shift tidak ditemukan");
-  const rows = await db().select<{ payment_method: string; n: number; total: number }>(
-    `SELECT payment_method, COUNT(*) AS n, COALESCE(SUM(total), 0) AS total
+  const rows = await db().select<{ payment_method: string; n: number; total: number; received: number }>(
+    `SELECT payment_method, COUNT(*) AS n, COALESCE(SUM(total), 0) AS total, COALESCE(SUM(paid - change_amount), 0) AS received
      FROM sales WHERE shift_id = ? AND status = 'paid' GROUP BY payment_method`,
+    [shiftId],
+  );
+  const pays = await db().select<{ method: string; amount: number }>(
+    "SELECT method, SUM(amount) AS amount FROM sale_payments WHERE shift_id = ? AND status = 'ok' GROUP BY method",
+    [shiftId],
+  );
+  const refundRows = await db().select<{ method: string; amount: number }>(
+    "SELECT method, SUM(amount) AS amount FROM sale_refunds WHERE shift_id = ? GROUP BY method",
     [shiftId],
   );
   const [voids] = await db().select<{ n: number }>(
@@ -60,9 +76,23 @@ export async function shiftSummary(shiftId: string): Promise<ShiftSummary> {
   );
   const byMethod: Record<string, number> = { tunai: 0, qris: 0, transfer: 0 };
   let salesCount = 0;
+  let total = 0;
+  let received = 0;
   for (const r of rows) {
-    byMethod[r.payment_method] = r.total;
+    byMethod[r.payment_method] += r.received;
     salesCount += r.n;
+    total += r.total;
+    received += r.received;
+  }
+  let receivablePaid = 0;
+  for (const p of pays) {
+    byMethod[p.method] += p.amount;
+    receivablePaid += p.amount;
+  }
+  let refunds = 0;
+  for (const r of refundRows) {
+    byMethod[r.method] -= r.amount;
+    refunds += r.amount;
   }
   const cashIn = movements.filter((m) => m.type === "in").reduce((s, m) => s + m.amount, 0);
   const cashOut = movements.filter((m) => m.type === "out").reduce((s, m) => s + m.amount, 0);
@@ -71,8 +101,11 @@ export async function shiftSummary(shiftId: string): Promise<ShiftSummary> {
     shift,
     salesCount,
     voidCount: voids?.n ?? 0,
-    total: Object.values(byMethod).reduce((a, b) => a + b, 0),
+    total,
     byMethod,
+    newCredit: total - received,
+    receivablePaid,
+    refunds,
     cashSales,
     cashIn,
     cashOut,

@@ -25,13 +25,14 @@ npx tsc -b             # type-check
 5. Stok disimpan di satuan dasar (gram / pcs). Satuan jual = kelipatan (`factor`).
 6. `stock_movements` adalah ledger append-only. `products.stock_base` hanya cache, selalu diubah lewat `stockMoveStmts` dalam batch yang sama.
 7. Harga dan HPP disalin ke item transaksi (snapshot). Transaksi tidak pernah dihapus, hanya di-void.
+   Edit nota (`services/revisions.ts`) mengganti isi nota di tempat, tapi versi lamanya disalin utuh ke `sale_revisions` lebih dulu; stok dikoreksi lewat ledger, selisih uang lewat `sale_payments` / `sale_refunds`.
 8. Operasi yang menyentuh banyak tabel wajib satu `db().batch([...])` (atomik).
 9. Setiap fitur baru di `services/` harus punya test di `src/__tests__/`.
 
 ## Status
 
 - [x] **Fase 1 MVP**: kasir eceran/grosir, produk multi-satuan, stok (masuk, opname, kartu stok), shift, riwayat + void, laporan dasar, struk.
-- [ ] **Fase 2 Grosir & harga**: master pelanggan (umum / grosir / toko langganan), harga khusus per pelanggan, split payment, DP, tempo, piutang + pembayaran cicilan.
+- [~] **Fase 2 Grosir & harga** (branch `fase-2-grosir`): sudah: master pelanggan, harga khusus per pelanggan per satuan (menggantikan harga grosir per minimal qty), toko vs kirim, tempo/DP/hutang, piutang + pembayaran cicilan (FIFO) + void pembayaran, struk 58/80 mm dengan alamat multi-baris, faktur A4/A5 (ASLI + SALINAN, terbilang), surat jalan, cetak laporan penjualan/piutang/rekap tagihan, kasir model tabel (diskon per barang, navigasi keyboard), tab Penjualan (Kasir + Riwayat), edit/revisi nota selesai. Belum: split payment (dua metode dalam satu nota).
 - [ ] **Fase 3 Pembelian & stok**: supplier, purchase order, penerimaan barang, hutang supplier, batch + tanggal expired, repack (pecah karung jadi eceran).
 - [ ] **Fase 4 Pengiriman**: sales order grosir kirim (draft, konfirmasi, siap kirim, terkirim, lunas), surat jalan, driver + mobil, invoice A4.
 - [ ] **Fase 5 Laporan & keuangan**: biaya operasional, laba rugi sederhana, laporan piutang/hutang, slow-moving.
@@ -40,9 +41,11 @@ npx tsc -b             # type-check
 ## Batasan MVP yang sudah diketahui
 
 - Belum ada login/role (nama kasir diisi saat buka shift).
-- Satu metode bayar per nota.
-- Void hanya untuk transaksi di shift yang sedang buka (retur untuk transaksi lama ada di Fase 6).
-- Transaksi "tahan" hanya di memori.
+- Satu metode bayar per nota (pembayaran piutang berikutnya boleh metode lain).
+- Pesanan kirim langsung jadi nota (belum ada status draft / siap kirim / terkirim, itu Fase 4).
+- Harga "grosir" di kode/DB (`channel = 'grosir'`, `price_type = 'grosir'`) artinya pelanggan terdaftar / harga khusus pelanggan.
+- Void hanya untuk transaksi di shift yang sedang buka (retur untuk transaksi lama ada di Fase 6). Nota lama bisa diedit (revisi) kalau `allow_sale_edit` aktif; nanti dibatasi role di Fase 6.
+- Transaksi "tahan" disimpan di tabel `held_carts` (bukan transaksi: tidak memotong stok, boleh dihapus) dan tampil di Riwayat dengan status Ditahan.
 - Satu komputer. Kalau perlu multi-kasir, ganti `driver.ts` ke server/PostgreSQL.
 
 ## Cara kerja per fase

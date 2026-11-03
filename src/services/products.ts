@@ -96,8 +96,6 @@ export interface UnitInput {
   factor: number;
   barcode: string;
   price_retail: number;
-  price_wholesale: number;
-  wholesale_min_qty: number;
   is_default: boolean;
 }
 
@@ -130,8 +128,7 @@ export function validateProduct(p: ProductInput): string | null {
     if (code && codes.has(code)) return `Barcode ${code} dipakai dua kali`;
     if (code) codes.add(code);
     if (!Number.isInteger(u.factor) || u.factor <= 0) return `Isi satuan "${u.name}" harus bilangan bulat > 0`;
-    if (u.price_retail <= 0) return `Harga eceran "${u.name}" belum diisi`;
-    if (u.price_wholesale < 0 || u.wholesale_min_qty < 0) return "Harga/min grosir tidak boleh minus";
+    if (u.price_retail <= 0) return `Harga "${u.name}" belum diisi`;
   }
   return null;
 }
@@ -204,10 +201,8 @@ export async function saveProduct(p: ProductInput): Promise<number> {
   units.forEach((u, i) => {
     if (u.id) {
       stmts.push({
-        sql: `UPDATE product_units SET name = ?, factor = ?, barcode = ?, price_retail = ?, price_wholesale = ?,
-              wholesale_min_qty = ?, is_default = ?, sort = ? WHERE id = ?`,
-        params: [u.name.trim(), u.factor, u.barcode.trim() || null, u.price_retail, u.price_wholesale,
-          u.wholesale_min_qty, u.is_default ? 1 : 0, i, u.id],
+        sql: "UPDATE product_units SET name = ?, factor = ?, barcode = ?, price_retail = ?, is_default = ?, sort = ? WHERE id = ?",
+        params: [u.name.trim(), u.factor, u.barcode.trim() || null, u.price_retail, u.is_default ? 1 : 0, i, u.id],
       });
     } else stmts.push(unitInsert(productId, u, i));
   });
@@ -219,10 +214,9 @@ export async function saveProduct(p: ProductInput): Promise<number> {
 function unitInsert(productRef: number | string, u: UnitInput, sort: number): Stmt {
   const ref = typeof productRef === "number" ? String(productRef) : productRef;
   return {
-    sql: `INSERT INTO product_units(product_id, name, factor, barcode, price_retail, price_wholesale, wholesale_min_qty, is_default, sort)
-          VALUES (${ref}, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    params: [u.name.trim(), u.factor, u.barcode.trim() || null, u.price_retail, u.price_wholesale,
-      u.wholesale_min_qty, u.is_default ? 1 : 0, sort],
+    sql: `INSERT INTO product_units(product_id, name, factor, barcode, price_retail, is_default, sort)
+          VALUES (${ref}, ?, ?, ?, ?, ?, ?)`,
+    params: [u.name.trim(), u.factor, u.barcode.trim() || null, u.price_retail, u.is_default ? 1 : 0, sort],
   };
 }
 

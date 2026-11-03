@@ -4,9 +4,11 @@ import { addDays, nowLocal, todayLocal } from "../lib/time";
 import { saveProduct, listProducts, type ProductInput } from "../services/products";
 import { priceCart } from "../services/pricing";
 import { stockMoveStmts } from "../services/stock";
-import type { CartLine, Channel, PaymentMethod } from "../services/types";
+import { getCustomerPrices, saveCustomer, saveCustomerPrices } from "../services/customers";
+import type { CartLine, PaymentMethod } from "../services/types";
 
-type U = [name: string, factor: number, retail: number, grosir: number, minGrosir: number, barcode?: string];
+/** `khusus` = contoh harga khusus untuk pelanggan grosir demo (0 = tidak ada). */
+type U = [name: string, factor: number, price: number, khusus: number, unused: number, barcode?: string];
 type P = [name: string, category: string, base: string, units: U[], stock: number, costPerBase: number, minStock: number];
 
 /** Data contoh (harga fiktif) bergaya toko bahan pangan mentah. */
@@ -41,13 +43,11 @@ export async function seedProducts(boost = 1) {
       active: true,
       initial_stock_base: stock,
       initial_cost_per_base: cost,
-      units: units.map(([n, factor, retail, grosir, minGrosir, barcode], i) => ({
+      units: units.map(([n, factor, price, , , barcode], i) => ({
         name: n,
         factor,
         barcode: barcode ?? "",
-        price_retail: retail,
-        price_wholesale: grosir,
-        wholesale_min_qty: minGrosir,
+        price_retail: price,
         is_default: i === 0,
       })),
     };
@@ -55,9 +55,34 @@ export async function seedProducts(boost = 1) {
   }
 }
 
+const CUSTOMERS = [
+  { name: "Toko Berkah", phone: "0812-3456-7801", address: "Jl. Pasar Baru No. 12\nKel. Sukamaju, Kec. Cibeunying", diskon: 1 },
+  { name: "Warung Bu Sri", phone: "0813-2222-1090", address: "Gg. Melati 3 RT 02/RW 05\nDekat masjid Al-Ikhlas", diskon: 0.97 },
+  { name: "Toko Makmur", phone: "0857-1111-4433", address: "Ruko Permata Blok C-7\nJl. Raya Timur", diskon: 0.99 },
+];
+
+/** Pelanggan contoh + harga khusus (dari kolom `khusus` di atas, sedikit beda per toko). */
+export async function seedCustomers() {
+  const products = await listProducts();
+  for (const c of CUSTOMERS) {
+    const id = await saveCustomer({ name: c.name, phone: c.phone, address: c.address, note: "", active: true });
+    const entries: { unitId: number; price: number }[] = [];
+    for (const [pname, , , units] of PRODUCTS) {
+      const p = products.find((x) => x.name === pname);
+      for (const [uname, , , khusus] of units) {
+        const unit = p?.units.find((u) => u.name === uname);
+        if (unit && khusus > 0) entries.push({ unitId: unit.id, price: Math.round((khusus * c.diskon) / 100) * 100 });
+      }
+    }
+    await saveCustomerPrices(id, entries);
+  }
+}
+
 /** Riwayat transaksi 6 hari ke belakang supaya laporan tidak kosong (hanya untuk demo). */
 export async function seedHistory() {
   const products = await listProducts();
+  const customers = await db().select<{ id: number; name: string; address: string }>("SELECT id, name, address FROM customers ORDER BY id");
+  const priceMaps = new Map(await Promise.all(customers.map(async (c) => [c.id, await getCustomerPrices(c.id)] as const)));
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const pick = <T,>(arr: T[]) => arr[Math.floor(rand() * arr.length)];
@@ -71,36 +96,49 @@ export async function seedHistory() {
     let cash = 0;
     const nSales = 6 + Math.floor(rand() * 8);
     for (let k = 0; k < nSales; k++) {
-      const channel: Channel = rand() < 0.3 ? "grosir" : "retail";
+      const customer = customers.length && rand() < 0.3 ? pick(customers) : undefined;
+      const grosir = !!customer;
       const lines: CartLine[] = [];
       const nLines = 1 + Math.floor(rand() * 3);
       for (let j = 0; j < nLines; j++) {
         const product = pick(products);
         if (lines.some((l) => l.product.id === product.id)) continue;
-        const unit = channel === "grosir" ? product.units[product.units.length - 1] : product.units[0];
-        const qty = channel === "grosir" ? 1 + Math.floor(rand() * 3) : 1 + Math.floor(rand() * 4);
+        const unit = grosir ? product.units[product.units.length - 1] : product.units[0];
+        const qty = grosir ? 1 + Math.floor(rand() * 3) : 1 + Math.floor(rand() * 4);
         const need = qty * unit.factor;
         if ((left.get(product.id) ?? 0) - need < product.min_stock_base * 1.5) continue;
         left.set(product.id, (left.get(product.id) ?? 0) - need);
         lines.push({ key: newId(), product, unit, qty, manualPrice: null });
       }
       if (lines.length === 0) continue;
-      const { priced, subtotal } = priceCart(lines, channel);
+      const { priced, subtotal } = priceCart(lines, customer ? priceMaps.get(customer.id) : undefined);
       const hh = String(8 + Math.floor((k / nSales) * 10)).padStart(2, "0");
       const mm = String(Math.floor(rand() * 60)).padStart(2, "0");
       const at = `${day} ${hh}:${mm}:00`;
       const method: PaymentMethod = rand() < 0.7 ? "tunai" : rand() < 0.6 ? "qris" : "transfer";
-      const paid = method === "tunai" ? Math.ceil(subtotal / 5000) * 5000 : subtotal;
-      if (method === "tunai") cash += subtotal;
+      // Pelanggan grosir: separuh diantar, dan sebagian tempo (belum dibayar).
+      const kirim = !!customer && rand() < 0.5;
+      const tempo = !!customer && rand() < 0.4;
+      const paid = tempo ? 0 : method === "tunai" ? Math.ceil(subtotal / 5000) * 5000 : subtotal;
+      if (method === "tunai" && !tempo) cash += subtotal;
       const saleId = newId();
       const inv = `NJ-${day.slice(2).replace(/-/g, "")}-${String(k + 1).padStart(4, "0")}`;
       stmts.push({
-        sql: `INSERT INTO sales(id, invoice_no, shift_id, channel, customer_name, cashier, created_at, subtotal, discount, total,
-                payment_method, paid, change_amount, cost_total, status)
-              VALUES (?, ?, ?, ?, ?, 'Irfan', ?, ?, 0, ?, ?, ?, ?, ?, 'paid')`,
-        params: [saleId, inv, shiftId, channel, channel === "grosir" ? pick(["Toko Berkah", "Warung Bu Sri", "Toko Makmur"]) : null,
-          at, subtotal, subtotal, method, paid, paid - subtotal, priced.reduce((s, p) => s + p.costTotal, 0)],
+        sql: `INSERT INTO sales(id, invoice_no, shift_id, channel, customer_id, customer_name, fulfillment, ship_address, due_date,
+                cashier, created_at, subtotal, discount, total, payment_method, paid, change_amount, cost_total, status)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Irfan', ?, ?, 0, ?, ?, ?, ?, ?, 'paid')`,
+        params: [saleId, inv, shiftId, grosir ? "grosir" : "retail", customer?.id ?? null, customer?.name ?? null,
+          kirim ? "kirim" : "toko", kirim ? customer!.address : null, tempo ? addDays(day, 14) : null,
+          at, subtotal, subtotal, tempo ? "transfer" : method, paid, Math.max(0, paid - subtotal), priced.reduce((s, p) => s + p.costTotal, 0)],
       });
+      // Sebagian nota tempo lama sudah dicicil lewat transfer.
+      if (tempo && d >= 4 && rand() < 0.6) {
+        stmts.push({
+          sql: `INSERT INTO sale_payments(id, sale_id, customer_id, created_at, method, amount, cashier, note)
+                VALUES (?, ?, ?, ?, 'transfer', ?, 'Irfan', 'Cicilan')`,
+          params: [newId(), saleId, customer!.id, `${addDays(day, 2)} 10:00:00`, Math.round(subtotal / 2000) * 1000],
+        });
+      }
       for (const p of priced) {
         stmts.push({
           sql: `INSERT INTO sale_items(id, sale_id, product_id, unit_id, product_name, unit_name, qty, factor, qty_base,
@@ -130,6 +168,7 @@ export async function isEmpty() {
 
 export async function seedDemo(withHistory: boolean) {
   await seedProducts(withHistory ? 3 : 1);
+  await seedCustomers();
   if (withHistory) {
     await seedHistory();
     // Stok awal dicatat sebelum riwayat penjualan supaya kartu stok urut secara waktu.
