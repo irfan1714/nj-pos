@@ -177,7 +177,7 @@ export async function listSales(opts: { from: string; to: string; search?: strin
 /**
  * Batalkan transaksi (void). Stok dikembalikan lewat baris ledger baru, nota tidak dihapus.
  * MVP: hanya transaksi di shift yang masih terbuka (uangnya masih di laci).
- * Pembatalan transaksi lama = fitur Retur di fase berikutnya.
+ * Pembatalan transaksi lama = fitur Retur di Sprint 3.
  */
 export async function voidSale(id: string, reason: string) {
   if (!reason.trim()) throw new Error("Alasan pembatalan wajib diisi");

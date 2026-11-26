@@ -34,7 +34,7 @@ beforeEach(async () => {
 });
 
 describe("migrasi", () => {
-  it("database versi 1 berisi transaksi tetap utuh setelah migrasi fase 2", async () => {
+  it("database versi 1 berisi transaksi tetap utuh setelah migrasi sprint 1", async () => {
     const d = await createSqlJsDb({ persist: false });
     setDb(d);
     await d.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, applied_at TEXT NOT NULL)");

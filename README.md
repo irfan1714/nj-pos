@@ -1,9 +1,9 @@
-# Noval POS — MVP (Fase 1)
+# Noval POS
 
 Aplikasi kasir desktop offline untuk toko retail + grosir.
 Stack: **Tauri 2 + React 18 + TypeScript + Tailwind + SQLite**.
 
-## Isi MVP
+## Fitur saat ini (Sprint 0 & Sprint 1)
 
 | Menu | Fitur |
 |---|---|
@@ -61,13 +61,13 @@ src-tauri/            shell desktop (Rust), cukup memasang plugin SQL
 4. **Harga & HPP disalin ke item nota**, jadi ubah harga hari ini tidak mengubah nota kemarin.
 5. **Checkout atomik**: header nota, item, dan potong stok dikirim sebagai satu transaksi SQL. Karena plugin SQL Tauri memakai connection pool, semua statement digabung jadi satu skrip `BEGIN … COMMIT` dalam satu panggilan (lihat `driver.ts`).
 6. **Tidak ada hapus data transaksi**: batal = status `void` + baris stok balik. Satuan yang dihapus dari produk hanya dinonaktifkan.
-7. **Pembatalan dibatasi ke shift yang sedang buka**, karena uangnya masih di laci. Pengembalian barang dari hari lalu masuk fitur Retur di fase berikutnya.
+7. **Pembatalan dibatasi ke shift yang sedang buka**, karena uangnya masih di laci. Pengembalian barang dari hari lalu masuk fitur Retur di Sprint 3 (`PB-19`).
 
-## Batasan MVP (sengaja, untuk fase berikutnya)
+## Batasan yang sudah diketahui (untuk sprint berikutnya)
 
-- Belum ada login/role; nama kasir diisi saat buka shift.
-- Satu metode bayar per nota (belum split / DP / tempo).
-- Belum ada master pelanggan, piutang, PO & hutang supplier, retur, pengiriman/surat jalan.
-- Transaksi yang ditahan tersimpan di memori (hilang kalau aplikasi ditutup).
+- Belum ada login/role; nama kasir diisi saat buka shift (direncanakan di Sprint 3 `PB-18`).
+- Satu metode bayar per nota (pembayaran piutang berikutnya boleh metode lain); split payment direncanakan di Sprint 2 (`PB-10`).
+- Pesanan kirim langsung jadi nota; alur pesanan kirim (draft, konfirmasi, siap kirim, terkirim, lunas) direncanakan di Sprint 2 (`PB-15`).
+- Belum ada pembelian (supplier, PO, penerimaan barang, hutang supplier), batch/expired, dan repack (Sprint 2 `PB-11`–`PB-14`), serta retur & backup otomatis (Sprint 3 `PB-19`).
 - Satu komputer. Untuk beberapa kasir sekaligus perlu satu PC jadi server atau pindah ke PostgreSQL; cukup ganti `driver.ts`.
 - Cetak lewat dialog print OS: struk ke printer thermal 58/80 mm, faktur/surat jalan/laporan ke printer A4/A5. Cetak langsung ESC/POS tanpa dialog bisa ditambah lewat perintah Rust.

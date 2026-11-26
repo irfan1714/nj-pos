@@ -254,7 +254,7 @@ function SaleDetail({ id, onClose, onChanged, onEdit }: { id: string; onClose: (
   const fail = (e: unknown) => toast("error", errText(e));
   const profit = sale.total - sale.cost_total;
   const canVoid = sale.status === "paid" && shift?.id === sale.shift_id;
-  // Nanti dibatasi per role (Fase 6); sekarang diatur lewat Pengaturan.
+  // Nanti dibatasi per role (Sprint 3); sekarang diatur lewat Pengaturan.
   const canEdit = !!onEdit && sale.status === "paid" && settings.allow_sale_edit === "1";
 
   return (

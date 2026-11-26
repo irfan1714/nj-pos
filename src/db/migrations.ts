@@ -132,7 +132,7 @@ export const MIGRATIONS: { version: number; name: string; sql: string[] }[] = [
   },
   {
     version: 2,
-    name: "fase 2: pelanggan, harga khusus, piutang, pengiriman",
+    name: "sprint 1: pelanggan, harga khusus, piutang, pengiriman",
     sql: [
       `CREATE TABLE customers (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -263,7 +263,7 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   /** Info rekening di faktur, boleh banyak baris. */
   invoice_bank: "",
   invoice_note: "Barang yang sudah dibeli tidak dapat dikembalikan kecuali ada perjanjian.",
-  /** Boleh membuka & mengedit nota yang sudah selesai. Nanti dibatasi per role (Fase 6). */
+  /** Boleh membuka & mengedit nota yang sudah selesai. Nanti dibatasi per role (Sprint 3). */
   allow_sale_edit: "1",
 };
 

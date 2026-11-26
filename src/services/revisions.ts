@@ -18,7 +18,7 @@ import type { CartLine, Customer, Fulfillment, PaymentMethod, SaleRevision } fro
  * Stok dikoreksi lewat baris ledger baru sebesar selisihnya. Selisih uang dicatat sebagai pembayaran
  * tambahan (sale_payments) atau pengembalian (sale_refunds) di shift yang sedang buka.
  *
- * Izin: setting `allow_sale_edit`. Nanti diganti cek role (Fase 6) di `canEditSale`.
+ * Izin: setting `allow_sale_edit`. Nanti diganti cek role (Sprint 3) di `canEditSale`.
  */
 
 export async function canEditSale() {
