@@ -13,7 +13,9 @@ export async function salesReport(from: string, to: string) {
   const [totals] = await db().select<{ n: number; omzet: number; hpp: number; discount: number; voids: number; credit: number }>(
     `SELECT
        SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS n,
-       COALESCE(SUM(CASE WHEN status = 'paid' THEN total - (paid - change_amount) END), 0) AS credit,
+       COALESCE(SUM(CASE WHEN status = 'paid' THEN total - (paid - change_amount)
+         - COALESCE((SELECT SUM(p.amount) FROM sale_payments p WHERE p.sale_id = sales.id AND p.kind = 'checkout' AND p.status = 'ok'), 0)
+       END), 0) AS credit,
        COALESCE(SUM(CASE WHEN status = 'paid' THEN total END), 0) AS omzet,
        COALESCE(SUM(CASE WHEN status = 'paid' THEN cost_total END), 0) AS hpp,
        COALESCE(SUM(CASE WHEN status = 'paid' THEN discount END), 0) AS discount,

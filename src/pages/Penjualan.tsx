@@ -1,13 +1,19 @@
 import { useEffect, useState } from "react";
-import { History, ShoppingCart } from "lucide-react";
+import { History, ShoppingCart, Truck } from "lucide-react";
 import Kasir from "./Kasir";
+import PesananKirim from "./PesananKirim";
 import Riwayat from "./Riwayat";
 
-type View = "kasir" | "riwayat";
-const viewFromHash = (): View => (location.hash.startsWith("#penjualan/riwayat") ? "riwayat" : "kasir");
+type View = "kasir" | "kirim" | "riwayat";
+const viewFromHash = (): View =>
+  location.hash.startsWith("#penjualan/riwayat")
+    ? "riwayat"
+    : location.hash.startsWith("#penjualan/kirim")
+      ? "kirim"
+      : "kasir";
 
 /**
- * Tab Penjualan = Kasir + Riwayat. Kasir tetap terpasang (disembunyikan) saat melihat riwayat,
+ * Tab Penjualan = Kasir + Pesanan kirim + Riwayat. Kasir tetap terpasang (disembunyikan) saat melihat tab lain,
  * jadi keranjang yang sedang diisi tidak hilang. Dari riwayat, nota bisa dibuka lagi untuk diedit di kasir.
  */
 export default function Penjualan() {
@@ -21,7 +27,7 @@ export default function Penjualan() {
     return () => window.removeEventListener("hashchange", on);
   }, []);
   const go = (v: View) => {
-    location.hash = v === "riwayat" ? "penjualan/riwayat" : "penjualan";
+    location.hash = v === "riwayat" ? "penjualan/riwayat" : v === "kirim" ? "penjualan/kirim" : "penjualan";
     setView(v);
   };
 
@@ -30,6 +36,7 @@ export default function Penjualan() {
       <div className="flex items-center gap-1 border-b border-line bg-surface px-3 pt-2" role="tablist" aria-label="Penjualan">
         {([
           ["kasir", "Kasir", ShoppingCart],
+          ["kirim", "Pesanan kirim", Truck],
           ["riwayat", "Riwayat transaksi", History],
         ] as const).map(([v, label, Icon]) => (
           <button
@@ -44,7 +51,7 @@ export default function Penjualan() {
             <Icon size={15} /> {label}
           </button>
         ))}
-        {editId && view === "riwayat" && <span className="ml-3 text-sm font-semibold text-kunyit-700">Ada nota yang sedang diedit di Kasir</span>}
+        {editId && view !== "kasir" && <span className="ml-3 text-sm font-semibold text-kunyit-700">Ada nota yang sedang diedit di Kasir</span>}
       </div>
       <div className={`min-h-0 flex-1 ${view === "kasir" ? "" : "hidden"}`}>
         <Kasir
@@ -55,6 +62,11 @@ export default function Penjualan() {
           onResumeEnd={() => setResumeId(null)}
         />
       </div>
+      {view === "kirim" && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <PesananKirim />
+        </div>
+      )}
       {view === "riwayat" && (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Riwayat

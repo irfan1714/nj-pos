@@ -1,12 +1,13 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
-import { Banknote, ChevronDown, FileText, Pencil, Landmark, NotebookPen, PauseCircle, Printer, QrCode, Search, Store, Trash2, Truck, Undo2, UserPlus } from "lucide-react";
+import { Banknote, ChevronDown, FileText, Pencil, Landmark, NotebookPen, PauseCircle, Plus, Printer, QrCode, Search, Store, Trash2, Truck, Undo2, UserPlus } from "lucide-react";
 import { useApp } from "../components/app-state";
 import { MoneyInput, Modal, errText, useToast } from "../components/ui";
 import { printReceipt } from "../components/Receipt";
 import { printDeliveryNote, printInvoice } from "../components/SalesDocs";
 import { CustomerForm } from "./Pelanggan";
 import { describeStock, findByBarcode, listProducts } from "../services/products";
-import { checkout, checkoutTotals } from "../services/sales";
+import { checkout, checkoutTotals, summarizeSplitPayments, type PaymentPart } from "../services/sales";
+import { createDeliveryOrder } from "../services/deliveries";
 import { loadSaleForEdit, reviseSale } from "../services/revisions";
 import { deleteHeld, holdCart, listHeld, takeHeld, type HeldCart } from "../services/held";
 import { openShift } from "../services/shifts";
@@ -20,6 +21,7 @@ import { addDays, fmtDateTime, todayLocal } from "../lib/time";
 export interface PayResult {
   method: PaymentMethod;
   paid: number;
+  payments?: PaymentPart[];
   credit: boolean;
   dueDate: string | null;
   rememberPrices: boolean;
@@ -435,13 +437,36 @@ export default function Kasir({
                   </span>
                 ))}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button className="btn-outline" onClick={() => void hold()} disabled={!lines.length || !!edit}>
                   <PauseCircle size={16} /> Tahan
                 </button>
                 <button className="btn-outline" onClick={reset} disabled={!lines.length || !!edit}>
                   <Trash2 size={16} /> Kosongkan
                 </button>
+                {kirim && customer && !edit && (
+                  <button
+                    className="btn-outline border-kunyit-500/50 text-kunyit-700"
+                    disabled={!lines.length}
+                    onClick={async () => {
+                      try {
+                        await createDeliveryOrder({
+                          customerId: customer.id,
+                          lines,
+                          discount,
+                          shipAddress,
+                          note,
+                        });
+                        reset();
+                        toast("ok", "Draft pesanan kirim dibuat (stok belum dipotong) · buka tab Pesanan kirim");
+                      } catch (e) {
+                        toast("error", errText(e));
+                      }
+                    }}
+                  >
+                    <Truck size={16} /> Simpan draft kirim
+                  </button>
+                )}
               </div>
             </div>
             <dl className="num grid w-80 grid-cols-[1fr_auto] items-center gap-x-4 gap-y-0.5 text-sm">
@@ -519,6 +544,7 @@ export default function Kasir({
                 discount,
                 paymentMethod: r.method,
                 paid: r.paid,
+                payments: r.payments,
                 customerId: customer?.id,
                 fulfillment,
                 shipAddress,
@@ -527,13 +553,23 @@ export default function Kasir({
                 rememberPrices: r.rememberPrices,
                 note,
               });
-              const paidNow = r.method === "tunai" || r.credit ? Math.min(r.paid, totals.total) : totals.total;
+              let change = 0;
+              let balance = 0;
+              if (r.payments && r.payments.length > 0) {
+                const sp = summarizeSplitPayments(totals.total, r.payments);
+                change = sp.change;
+                balance = sp.balance;
+              } else {
+                const paidNow = r.method === "tunai" || r.credit ? Math.min(r.paid, totals.total) : totals.total;
+                change = r.method === "tunai" ? Math.max(0, r.paid - totals.total) : 0;
+                balance = totals.total - paidNow;
+              }
               setPaying(false);
               const result = {
                 id,
                 total: totals.total,
-                change: r.method === "tunai" ? Math.max(0, r.paid - totals.total) : 0,
-                balance: totals.total - paidNow,
+                change,
+                balance,
                 fulfillment,
                 customer: !!customer,
               };
@@ -1145,18 +1181,36 @@ function PayModal({
   const [method, setMethod] = useState<PaymentMethod>("tunai");
   // Pesanan kirim biasanya dibayar belakangan, jadi default tempo.
   const [credit, setCredit] = useState(!!customer && fulfillment === "kirim");
+  const [split, setSplit] = useState(false);
+  const [splitRows, setSplitRows] = useState<PaymentPart[]>([
+    { method: "tunai", amount: 0 },
+    { method: "transfer", amount: 0 },
+  ]);
   const [paid, setPaid] = useState(0);
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const cash = method === "tunai";
-  const enough = credit || !cash || paid >= total;
-  const balance = Math.max(0, total - paid);
+  const splitSummary = useMemo(() => {
+    try {
+      return summarizeSplitPayments(total, splitRows);
+    } catch {
+      return { parts: [], nonCash: 0, cashTendered: 0, cashApplied: 0, change: 0, totalApplied: 0, balance: total };
+    }
+  }, [total, splitRows]);
+  const splitInvalidNonCash = split && (splitSummary.nonCash > total || (splitSummary.cashTendered > 0 && splitSummary.cashApplied === 0));
+  const enough = split
+    ? !splitInvalidNonCash && (credit || splitSummary.balance === 0)
+    : credit || !cash || paid >= total;
+  const balance = split ? splitSummary.balance : Math.max(0, total - paid);
   const quick = useMemo(() => {
     const set = new Set<number>([total]);
     for (const step of [5000, 10000, 50000, 100000]) set.add(Math.ceil(total / step) * step);
     return [...set].filter((n) => n > 0).sort((a, b) => a - b).slice(0, 5);
   }, [total]);
+
+  const setSplitRow = (i: number, patch: Partial<PaymentPart>) =>
+    setSplitRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const submit = async () => {
     if (!enough || busy) return;
@@ -1164,6 +1218,7 @@ function PayModal({
     await onPay({
       method,
       paid: credit || cash ? paid : total,
+      payments: split ? splitRows.filter((r) => r.amount > 0) : undefined,
       credit,
       dueDate: credit ? dueDate : null,
       rememberPrices: hasManual && remember,
@@ -1198,83 +1253,191 @@ function PayModal({
         <div className="num text-4xl font-extrabold tracking-tight">{rupiah(total)}</div>
       </div>
 
-      <label className={`mt-4 flex items-start gap-2 rounded-xl px-3 py-2.5 ring-1 ${credit ? "bg-kunyit-50 ring-kunyit-100" : "ring-line"} ${customer ? "" : "opacity-60"}`}>
-        <input type="checkbox" className="mt-1" checked={credit} disabled={!customer} onChange={(e) => { setCredit(e.target.checked); setPaid(0); }} />
-        <span>
-          <b>Tempo / hutang / bayar sebagian</b>
-          <span className="block text-sm text-ink-soft">
-            {customer ? "Sisa yang belum dibayar dicatat sebagai piutang pelanggan." : "Pilih pelanggan terdaftar dulu untuk mencatat hutang."}
+      <div className="mt-4 grid gap-2">
+        <label className={`flex items-start gap-2 rounded-xl px-3 py-2.5 ring-1 ${credit ? "bg-kunyit-50 ring-kunyit-100" : "ring-line"} ${customer ? "" : "opacity-60"}`}>
+          <input type="checkbox" className="mt-1" checked={credit} disabled={!customer} onChange={(e) => { setCredit(e.target.checked); setPaid(0); }} />
+          <span>
+            <b>Tempo / hutang / bayar sebagian</b>
+            <span className="block text-sm text-ink-soft">
+              {customer ? "Sisa yang belum dibayar dicatat sebagai piutang pelanggan." : "Pilih pelanggan terdaftar dulu untuk mencatat hutang."}
+            </span>
           </span>
-        </span>
-      </label>
-
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        {methods.map((m) => (
-          <button
-            key={m.id}
-            onClick={() => setMethod(m.id)}
-            aria-pressed={method === m.id}
-            className={`flex flex-col items-center gap-1 rounded-xl py-3 text-sm font-semibold ring-1 transition-colors ${
-              method === m.id ? "bg-ink text-white ring-ink" : "ring-line hover:ring-ink-mute"
-            }`}
-          >
-            <m.icon size={20} />
-            {m.label}
-          </button>
-        ))}
+        </label>
+        <label className={`flex items-start gap-2 rounded-xl px-3 py-2.5 ring-1 ${split ? "bg-pandan-50 ring-pandan-200" : "ring-line"}`}>
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={split}
+            onChange={(e) => {
+              setSplit(e.target.checked);
+              if (e.target.checked) setSplitRows([{ method: "tunai", amount: 0 }, { method: "transfer", amount: 0 }]);
+            }}
+          />
+          <span>
+            <b>Split payment (2 metode atau lebih)</b>
+            <span className="block text-sm text-ink-soft">Gabungkan tunai, QRIS, dan transfer dalam satu nota.</span>
+          </span>
+        </label>
       </div>
 
-      {credit ? (
-        <div className="mt-4">
-          <label className="label" htmlFor="paid">
-            Dibayar sekarang / DP ({methods.find((m) => m.id === method)!.label}, boleh 0)
-          </label>
-          <MoneyInput id="paid" value={paid} onChange={(n) => setPaid(Math.min(n, total))} autoFocus className="h-11 text-lg font-bold" onEnter={submit} />
-          <div className="mt-3 flex items-center justify-between gap-4 rounded-xl bg-kunyit-50 px-5 py-4">
-            <span className="text-xl font-bold">Sisa jadi piutang</span>
-            <span className="num text-5xl font-extrabold tracking-tight text-kunyit-700">{rupiah(balance)}</span>
+      {split ? (
+        <div className="mt-3">
+          <div className="grid gap-2">
+            {splitRows.map((row, i) => {
+              const otherSum = splitRows.reduce((s, r, j) => (j === i ? s : s + r.amount), 0);
+              const fillRest = Math.max(0, total - otherSum);
+              return (
+                <div key={i} className="flex items-center gap-2">
+                  <select
+                    className="input w-32"
+                    value={row.method}
+                    aria-label={`Metode ${i + 1}`}
+                    onChange={(e) => setSplitRow(i, { method: e.target.value as PaymentMethod })}
+                  >
+                    {methods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                  </select>
+                  <div className="flex-1">
+                    <MoneyInput value={row.amount} onChange={(n) => setSplitRow(i, { amount: n })} autoFocus={i === 0} onEnter={submit} />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-outline px-2.5 py-2 text-xs"
+                    disabled={fillRest === 0}
+                    onClick={() => setSplitRow(i, { amount: fillRest })}
+                  >
+                    Sisa
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded p-1.5 text-ink-mute hover:bg-cabai-50 hover:text-cabai-500 disabled:opacity-30"
+                    disabled={splitRows.length <= 2}
+                    onClick={() => setSplitRows((rs) => rs.filter((_, j) => j !== i))}
+                    aria-label="Hapus metode"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              );
+            })}
           </div>
-          <div className="label mt-3">Jatuh tempo</div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { label: "Pesanan berikutnya", v: null },
-              { label: "7 hari", v: addDays(today, 7) },
-              { label: "14 hari", v: addDays(today, 14) },
-              { label: "30 hari", v: addDays(today, 30) },
-            ].map((o) => (
-              <button
-                key={o.label}
-                onClick={() => setDueDate(o.v)}
-                className={`rounded-md px-2.5 py-1 text-sm font-semibold ring-1 ${dueDate === o.v ? "bg-ink text-white ring-ink" : "bg-page ring-line hover:ring-ink-mute"}`}
-              >
-                {o.label}
-              </button>
-            ))}
-            <input type="date" className="input w-40 py-1" aria-label="Tanggal jatuh tempo" value={dueDate ?? ""} min={today} onChange={(e) => setDueDate(e.target.value || null)} />
+          {splitRows.length < 3 && (
+            <button
+              type="button"
+              className="btn-outline mt-2 py-1.5 text-xs"
+              onClick={() => setSplitRows((rs) => [...rs, { method: "qris", amount: 0 }])}
+            >
+              <Plus size={14} /> Tambah metode
+            </button>
+          )}
+          {splitInvalidNonCash && (
+            <p className="mt-2 text-sm font-semibold text-cabai-500">Total non-tunai tidak boleh melebihi tagihan.</p>
+          )}
+          <div className={`mt-3 flex items-center justify-between gap-4 rounded-xl px-5 py-4 ${
+            splitSummary.balance > 0 ? (credit ? "bg-kunyit-50" : "bg-cabai-50") : "bg-pandan-50"
+          }`}>
+            <span className="text-xl font-bold">
+              {splitSummary.balance > 0 ? (credit ? "Sisa jadi piutang" : "Kurang") : "Kembalian"}
+            </span>
+            <span className={`num text-5xl font-extrabold tracking-tight ${
+              splitSummary.balance > 0 ? (credit ? "text-kunyit-700" : "text-cabai-500") : "text-pandan-700"
+            }`}>
+              {rupiah(splitSummary.balance > 0 ? splitSummary.balance : splitSummary.change)}
+            </span>
           </div>
-        </div>
-      ) : cash ? (
-        <div className="mt-5">
-          <label className="label" htmlFor="paid">
-            Uang diterima
-          </label>
-          <MoneyInput id="paid" value={paid} onChange={setPaid} autoFocus className="h-12 text-lg font-bold" onEnter={submit} />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {quick.map((n) => (
-              <button key={n} className="num rounded-md bg-page px-2.5 py-1 text-sm font-semibold ring-1 ring-line hover:ring-ink-mute" onClick={() => setPaid(n)}>
-                {n === total ? "Uang pas" : rupiah(n)}
-              </button>
-            ))}
-          </div>
-          <div className={`mt-4 flex items-center justify-between gap-4 rounded-xl px-5 py-4 ${paid >= total ? "bg-pandan-50" : "bg-cabai-50"}`}>
-            <span className="text-xl font-bold">{paid >= total ? "Kembalian" : "Kurang"}</span>
-            <span className={`num text-5xl font-extrabold tracking-tight ${paid >= total ? "text-pandan-700" : "text-cabai-500"}`}>{rupiah(Math.abs(paid - total))}</span>
-          </div>
+          {credit && splitSummary.balance > 0 && (
+            <div className="mt-3">
+              <div className="label">Jatuh tempo</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { label: "Pesanan berikutnya", v: null },
+                  { label: "7 hari", v: addDays(today, 7) },
+                  { label: "14 hari", v: addDays(today, 14) },
+                  { label: "30 hari", v: addDays(today, 30) },
+                ].map((o) => (
+                  <button
+                    key={o.label}
+                    onClick={() => setDueDate(o.v)}
+                    className={`rounded-md px-2.5 py-1 text-sm font-semibold ring-1 ${dueDate === o.v ? "bg-ink text-white ring-ink" : "bg-page ring-line hover:ring-ink-mute"}`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+                <input type="date" className="input w-40 py-1" aria-label="Tanggal jatuh tempo" value={dueDate ?? ""} min={today} onChange={(e) => setDueDate(e.target.value || null)} />
+              </div>
+            </div>
+          )}
         </div>
       ) : (
-        <p className="mt-5 rounded-xl bg-page px-4 py-3 text-ink-soft">
-          Pastikan pembayaran {method === "qris" ? "QRIS" : "transfer"} sebesar <b className="num text-ink">{rupiah(total)}</b> sudah masuk sebelum menyelesaikan transaksi.
-        </p>
+        <>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {methods.map((m) => (
+              <button
+                key={m.id}
+                onClick={() => setMethod(m.id)}
+                aria-pressed={method === m.id}
+                className={`flex flex-col items-center gap-1 rounded-xl py-3 text-sm font-semibold ring-1 transition-colors ${
+                  method === m.id ? "bg-ink text-white ring-ink" : "ring-line hover:ring-ink-mute"
+                }`}
+              >
+                <m.icon size={20} />
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {credit ? (
+            <div className="mt-4">
+              <label className="label" htmlFor="paid">
+                Dibayar sekarang / DP ({methods.find((m) => m.id === method)!.label}, boleh 0)
+              </label>
+              <MoneyInput id="paid" value={paid} onChange={(n) => setPaid(Math.min(n, total))} autoFocus className="h-11 text-lg font-bold" onEnter={submit} />
+              <div className="mt-3 flex items-center justify-between gap-4 rounded-xl bg-kunyit-50 px-5 py-4">
+                <span className="text-xl font-bold">Sisa jadi piutang</span>
+                <span className="num text-5xl font-extrabold tracking-tight text-kunyit-700">{rupiah(balance)}</span>
+              </div>
+              <div className="label mt-3">Jatuh tempo</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { label: "Pesanan berikutnya", v: null },
+                  { label: "7 hari", v: addDays(today, 7) },
+                  { label: "14 hari", v: addDays(today, 14) },
+                  { label: "30 hari", v: addDays(today, 30) },
+                ].map((o) => (
+                  <button
+                    key={o.label}
+                    onClick={() => setDueDate(o.v)}
+                    className={`rounded-md px-2.5 py-1 text-sm font-semibold ring-1 ${dueDate === o.v ? "bg-ink text-white ring-ink" : "bg-page ring-line hover:ring-ink-mute"}`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+                <input type="date" className="input w-40 py-1" aria-label="Tanggal jatuh tempo" value={dueDate ?? ""} min={today} onChange={(e) => setDueDate(e.target.value || null)} />
+              </div>
+            </div>
+          ) : cash ? (
+            <div className="mt-5">
+              <label className="label" htmlFor="paid">
+                Uang diterima
+              </label>
+              <MoneyInput id="paid" value={paid} onChange={setPaid} autoFocus className="h-12 text-lg font-bold" onEnter={submit} />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {quick.map((n) => (
+                  <button key={n} className="num rounded-md bg-page px-2.5 py-1 text-sm font-semibold ring-1 ring-line hover:ring-ink-mute" onClick={() => setPaid(n)}>
+                    {n === total ? "Uang pas" : rupiah(n)}
+                  </button>
+                ))}
+              </div>
+              <div className={`mt-4 flex items-center justify-between gap-4 rounded-xl px-5 py-4 ${paid >= total ? "bg-pandan-50" : "bg-cabai-50"}`}>
+                <span className="text-xl font-bold">{paid >= total ? "Kembalian" : "Kurang"}</span>
+                <span className={`num text-5xl font-extrabold tracking-tight ${paid >= total ? "text-pandan-700" : "text-cabai-500"}`}>{rupiah(Math.abs(paid - total))}</span>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-5 rounded-xl bg-page px-4 py-3 text-ink-soft">
+              Pastikan pembayaran {method === "qris" ? "QRIS" : "transfer"} sebesar <b className="num text-ink">{rupiah(total)}</b> sudah masuk sebelum menyelesaikan transaksi.
+            </p>
+          )}
+        </>
       )}
 
       {hasManual && customer && (

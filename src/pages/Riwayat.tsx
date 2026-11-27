@@ -11,8 +11,19 @@ import type { SaleRevision } from "../services/types";
 import { rupiah } from "../lib/format";
 import { fmtDateTime, todayLocal } from "../lib/time";
 
-const payLabel = (s: SaleWithBalance) =>
-  s.status === "paid" && s.balance > 0 ? (s.paid - s.change_amount > 0 ? "Sebagian · tempo" : "Tempo") : METHOD[s.payment_method];
+const payLabel = (s: SaleWithBalance) => {
+  const split = s.split_methods
+    ? s.split_methods
+        .split("+")
+        .map((m) => METHOD[m] ?? m)
+        .join(" + ")
+    : null;
+  if (s.status === "paid" && s.balance > 0) {
+    if (split) return `${split} · tempo`;
+    return s.paid - s.change_amount > 0 ? "Sebagian · tempo" : "Tempo";
+  }
+  return split ?? METHOD[s.payment_method];
+};
 
 type StatusKey = "selesai" | "piutang" | "ditahan" | "batal";
 /** Warna baris & label per status. Baris "Selesai" polos supaya status lain menonjol. */
@@ -335,16 +346,33 @@ function SaleDetail({ id, onClose, onChanged, onEdit }: { id: string; onClose: (
             {sale.note && <Info k="Keterangan" v={sale.note} />}
             <Info k="HPP · Laba kotor" v={`${rupiah(sale.cost_total)} · ${rupiah(profit)}`} />
           </dl>
-          {data.payments.length > 0 && (
+          {data.payments.filter((p) => p.kind === "checkout").length > 0 && (
+            <div className="mt-4">
+              <div className="text-xs font-semibold text-ink-mute">Split payment (saat nota)</div>
+              <ul className="mt-1 text-sm">
+                {data.payments
+                  .filter((p) => p.kind === "checkout")
+                  .map((p) => (
+                    <li key={p.id} className={`num flex justify-between ${p.status === "void" ? "text-ink-mute line-through" : ""}`}>
+                      <span>{METHOD[p.method]}</span>
+                      <span>{rupiah(p.amount)}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
+          {data.payments.filter((p) => p.kind !== "checkout").length > 0 && (
             <div className="mt-4">
               <div className="text-xs font-semibold text-ink-mute">Pembayaran piutang</div>
               <ul className="mt-1 text-sm">
-                {data.payments.map((p) => (
-                  <li key={p.id} className={`num flex justify-between ${p.status === "void" ? "text-ink-mute line-through" : ""}`}>
-                    <span>{fmtDateTime(p.created_at)} · {METHOD[p.method]}</span>
-                    <span>{rupiah(p.amount)}</span>
-                  </li>
-                ))}
+                {data.payments
+                  .filter((p) => p.kind !== "checkout")
+                  .map((p) => (
+                    <li key={p.id} className={`num flex justify-between ${p.status === "void" ? "text-ink-mute line-through" : ""}`}>
+                      <span>{fmtDateTime(p.created_at)} · {METHOD[p.method]}</span>
+                      <span>{rupiah(p.amount)}</span>
+                    </li>
+                  ))}
               </ul>
             </div>
           )}

@@ -195,9 +195,17 @@ export function DeliveryNoteView({ doc, settings }: { doc: SaleDoc; settings: Se
         <div style={{ flex: 1 }}>
           <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "2mm 3mm", marginTop: "4mm" }}>
             <span className="muted">Sopir</span>
-            <span style={{ borderBottom: "1px dotted #000" }} />
+            {sale.driver_name ? (
+              <span style={{ borderBottom: "1px dotted #000", fontWeight: 700 }}>{sale.driver_name}</span>
+            ) : (
+              <span style={{ borderBottom: "1px dotted #000" }} />
+            )}
             <span className="muted">No. kendaraan</span>
-            <span style={{ borderBottom: "1px dotted #000" }} />
+            {sale.vehicle_no ? (
+              <span style={{ borderBottom: "1px dotted #000", fontWeight: 700 }}>{sale.vehicle_no}</span>
+            ) : (
+              <span style={{ borderBottom: "1px dotted #000" }} />
+            )}
           </div>
         </div>
       </div>

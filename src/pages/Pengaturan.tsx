@@ -3,6 +3,7 @@ import { useApp } from "../components/app-state";
 import { PageHeader, errText, useToast } from "../components/ui";
 import { saveSettings, type Settings } from "../services/settings";
 import { verifyLedger } from "../services/stock";
+import { verifyBatches } from "../services/batches";
 import { clearBrowserDb, db, isTauri } from "../db/driver";
 import { isEmpty, seedDemo } from "../db/seed";
 
@@ -109,8 +110,14 @@ export default function Pengaturan() {
           <button
             className="btn-outline"
             onClick={async () => {
-              const bad = await verifyLedger();
-              toast(bad.length ? "error" : "ok", bad.length ? `Stok tidak cocok dengan kartu stok: ${bad.map((b) => b.name).join(", ")}` : "Semua stok cocok dengan kartu stok");
+              const [badLedger, badBatch] = await Promise.all([verifyLedger(), verifyBatches()]);
+              if (badLedger.length) {
+                toast("error", `Stok tidak cocok dengan kartu stok: ${badLedger.map((b) => b.name).join(", ")}`);
+              } else if (badBatch.length) {
+                toast("error", `Stok tidak cocok dengan total batch: ${badBatch.map((b) => b.name).join(", ")}`);
+              } else {
+                toast("ok", "Semua stok cocok dengan kartu stok dan batch");
+              }
             }}
           >
             Cek konsistensi stok

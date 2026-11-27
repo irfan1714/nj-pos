@@ -40,11 +40,11 @@ Mengacu pada board Scrum Notion (**NJ POS - Kelompok 10, Kelas A**):
   - `PB-16`: Cetak struk 58/80 mm (alamat multi-baris), faktur A4/A5 (ASLI + SALINAN, terbilang), surat jalan (driver + mobil).
   - `PB-17`: Laporan penjualan, laporan piutang, rekap tagihan, laporan keuangan sederhana.
   - `PB-20` & `PB-21`: Kasir model tabel (cari kata kunci, diskon % ⇄ Rp per satuan, navigasi panah, alur Enter, shortcut F1–F12, keterangan nota), tab Penjualan (Kasir + Riwayat) dengan kolom status, nota ditahan di database, edit / revisi nota selesai.
-- [ ] **Sprint 2 — Pembelian, stok lanjutan, pengiriman & split payment** (`Sprint Backlog`):
-  - `PB-10`: Split payment (dua metode bayar dalam satu nota).
-  - `PB-11` & `PB-12`: Supplier, purchase order, penerimaan barang, dan hutang supplier.
-  - `PB-13` & `PB-14`: Batch + tanggal kedaluwarsa, repack (pecah karung jadi eceran).
-  - `PB-15`: Alur pesanan grosir kirim (draft, konfirmasi, siap kirim, terkirim, lunas).
+- [x] **Sprint 2 — Pembelian, stok lanjutan, pengiriman & split payment** (branch `sprint-2-pembelian`):
+  - `PB-10`: Split payment (dua metode bayar atau lebih dalam satu nota, selisih jadi piutang, terpisah di laporan uang masuk & shift).
+  - `PB-11` & `PB-12`: Supplier, purchase order (draft, dipesan, sebagian/diterima, batal), penerimaan barang + modal rata-rata, dan hutang supplier (jatuh tempo, pembayaran FIFO, void).
+  - `PB-13` & `PB-14`: Batch + tanggal kedaluwarsa (FEFO, daftar akan expired, stok per batch di detail produk), repack (pecah karung jadi eceran atomik + mutasi kartu stok kedua produk).
+  - `PB-15`: Alur pesanan grosir kirim berurutan (`draft` → `konfirmasi` → `siap_kirim` → `terkirim` → `lunas`) dengan tanggal tiap tahap, draft tidak memotong stok, terkirim jadi nota & piutang.
 - [ ] **Sprint 3 — Hardening** (`Product Backlog`):
   - `PB-18`: Login + role (owner, kasir, gudang) termasuk izin edit nota, dan audit log.
   - `PB-19`: Retur dan backup otomatis.
@@ -52,8 +52,6 @@ Mengacu pada board Scrum Notion (**NJ POS - Kelompok 10, Kelas A**):
 ## Batasan MVP yang sudah diketahui
 
 - Belum ada login/role (nama kasir diisi saat buka shift).
-- Satu metode bayar per nota (pembayaran piutang berikutnya boleh metode lain). Split payment direncanakan di Sprint 2 (`PB-10`).
-- Pesanan kirim langsung jadi nota (belum ada status draft / siap kirim / terkirim, itu Sprint 2 `PB-15`).
 - Harga "grosir" di kode/DB (`channel = 'grosir'`, `price_type = 'grosir'`) artinya pelanggan terdaftar / harga khusus pelanggan.
 - Void hanya untuk transaksi di shift yang sedang buka (retur untuk transaksi lama ada di Sprint 3 `PB-19`). Nota lama bisa diedit (revisi) kalau `allow_sale_edit` aktif; nanti dibatasi role di Sprint 3 (`PB-18`).
 - Transaksi "tahan" disimpan di tabel `held_carts` (bukan transaksi: tidak memotong stok, boleh dihapus) dan tampil di Riwayat dengan status Ditahan.

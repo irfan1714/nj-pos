@@ -87,6 +87,8 @@ export interface Sale {
   /** 0 = asli, 1 = sudah direvisi sekali, dst. */
   revision: number;
   revised_at: string | null;
+  driver_name?: string | null;
+  vehicle_no?: string | null;
 }
 
 export interface SaleItem {
@@ -126,7 +128,7 @@ export interface StockMovement {
   id: string;
   product_id: number;
   created_at: string;
-  type: "initial" | "in" | "sale" | "void" | "adjust";
+  type: "initial" | "in" | "sale" | "void" | "adjust" | "repack";
   qty_base: number;
   unit_cost: number | null;
   balance_after: number;
@@ -154,6 +156,10 @@ export interface SalePayment {
   created_at: string;
   method: PaymentMethod;
   amount: number;
+  /** Nominal uang diserahkan (khusus tunai split payment agar kembalian bisa dicetak). */
+  tendered?: number | null;
+  /** 'checkout' = split payment saat transaksi, 'receivable' = cicilan/pelunasan piutang. */
+  kind?: "checkout" | "receivable";
   cashier: string | null;
   note: string | null;
   status: "ok" | "void";
@@ -180,4 +186,162 @@ export interface SaleRevision {
   cashier: string | null;
   reason: string;
   before_json: string;
+}
+
+export interface Supplier {
+  id: number;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  note: string | null;
+  active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PurchaseOrderStatus = "draft" | "ordered" | "partial" | "received" | "cancelled";
+
+export interface PurchaseOrder {
+  id: string;
+  po_no: string;
+  supplier_id: number;
+  supplier_name?: string;
+  status: PurchaseOrderStatus;
+  created_at: string;
+  ordered_at: string | null;
+  received_at: string | null;
+  due_date: string | null;
+  total: number;
+  note: string | null;
+}
+
+export interface PurchaseOrderItem {
+  id: string;
+  po_id: string;
+  product_id: number;
+  unit_id: number | null;
+  product_name: string;
+  unit_name: string;
+  factor: number;
+  qty_ordered: number;
+  qty_received: number;
+  unit_cost: number;
+  line_total: number;
+}
+
+export interface GoodsReceipt {
+  id: string;
+  receipt_no: string;
+  po_id: string | null;
+  po_no?: string | null;
+  supplier_id: number;
+  supplier_name?: string;
+  received_at: string;
+  total: number;
+  paid_initial: number;
+  pay_method: PaymentMethod | null;
+  due_date: string | null;
+  note: string | null;
+  balance?: number;
+}
+
+export interface GoodsReceiptItem {
+  id: string;
+  receipt_id: string;
+  po_item_id: string | null;
+  product_id: number;
+  unit_id: number | null;
+  product_name: string;
+  unit_name: string;
+  factor: number;
+  qty: number;
+  qty_base: number;
+  unit_cost: number;
+  line_total: number;
+  batch_no: string | null;
+  expiry_date: string | null;
+}
+
+export interface SupplierPayment {
+  id: string;
+  receipt_id: string;
+  supplier_id: number;
+  created_at: string;
+  method: PaymentMethod;
+  amount: number;
+  note: string | null;
+  status: "ok" | "void";
+  void_reason: string | null;
+  voided_at: string | null;
+}
+
+export interface ProductBatch {
+  id: string;
+  product_id: number;
+  batch_no: string;
+  expiry_date: string | null;
+  qty_base: number;
+  unit_cost: number;
+  receipt_id: string | null;
+  created_at: string;
+}
+
+export interface RepackRecord {
+  id: string;
+  created_at: string;
+  source_product_id: number;
+  source_product_name?: string;
+  source_base_unit?: string;
+  source_qty_base: number;
+  target_product_id: number;
+  target_product_name?: string;
+  target_base_unit?: string;
+  target_qty_base: number;
+  source_cost_total: number;
+  note: string | null;
+}
+
+export type DeliveryStatus = "draft" | "konfirmasi" | "siap_kirim" | "terkirim" | "lunas";
+
+export interface DeliveryOrder {
+  id: string;
+  order_no: string;
+  customer_id: number;
+  customer_name: string;
+  ship_address: string | null;
+  driver_name: string | null;
+  vehicle_no: string | null;
+  status: DeliveryStatus;
+  created_at: string;
+  confirmed_at: string | null;
+  ready_at: string | null;
+  shipped_at: string | null;
+  paid_at: string | null;
+  due_date: string | null;
+  subtotal: number;
+  discount: number;
+  total: number;
+  dp_amount: number;
+  dp_method: PaymentMethod | null;
+  sale_id: string | null;
+  invoice_no?: string | null;
+  sale_balance?: number | null;
+  note: string | null;
+}
+
+export interface DeliveryOrderItem {
+  id: string;
+  order_id: string;
+  product_id: number;
+  unit_id: number | null;
+  product_name: string;
+  unit_name: string;
+  qty: number;
+  factor: number;
+  qty_base: number;
+  price_type: PriceType;
+  unit_price: number;
+  discount: number;
+  discount_pct: number;
+  line_total: number;
 }
