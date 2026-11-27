@@ -2,6 +2,7 @@ import { db, type Stmt } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
 import { auditLogStmt } from "./audit";
+import { batchDeltaStmts } from "./batches";
 import { getSale } from "./sales";
 import { assertPermission, currentUser } from "./session";
 import { currentShift } from "./shifts";
@@ -257,6 +258,7 @@ export async function createReturn(input: CreateReturnInput) {
     },
   ];
 
+  const returnDeltas = new Map<number, number>();
   for (const it of prev.items) {
     stmts.push({
       sql: `INSERT INTO sale_return_items(
@@ -279,6 +281,7 @@ export async function createReturn(input: CreateReturnInput) {
       ],
     });
     if (tracked.has(it.saleItem.product_id)) {
+      returnDeltas.set(it.saleItem.product_id, (returnDeltas.get(it.saleItem.product_id) ?? 0) + it.qtyBase);
       stmts.push(
         ...stockMoveStmts({
           productId: it.saleItem.product_id,
@@ -291,6 +294,9 @@ export async function createReturn(input: CreateReturnInput) {
         }),
       );
     }
+  }
+  if (returnDeltas.size > 0) {
+    stmts.push(...(await batchDeltaStmts(returnDeltas, at)));
   }
 
   if (prev.refundAmount > 0 && refundMethod) {

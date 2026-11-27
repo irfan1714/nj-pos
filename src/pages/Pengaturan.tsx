@@ -18,6 +18,7 @@ import {
 } from "../services/backup";
 import { ROLE_LABEL } from "../services/session";
 import { saveSettings, type Settings } from "../services/settings";
+import { verifyBatches } from "../services/batches";
 import { verifyLedger } from "../services/stock";
 import type { AuditAction, AuditLog, BackupEntry, Role, User } from "../services/types";
 import { addDays, fmtDateTime, todayLocal } from "../lib/time";
@@ -415,8 +416,14 @@ function BackupTab() {
           <button
             className="btn-outline"
             onClick={async () => {
-              const bad = await verifyLedger();
-              toast(bad.length ? "error" : "ok", bad.length ? `Stok tidak cocok dengan kartu stok: ${bad.map((b) => b.name).join(", ")}` : "Semua stok cocok dengan kartu stok");
+              const [badLedger, badBatch] = await Promise.all([verifyLedger(), verifyBatches()]);
+              if (badLedger.length) {
+                toast("error", `Stok tidak cocok dengan kartu stok: ${badLedger.map((b) => b.name).join(", ")}`);
+              } else if (badBatch.length) {
+                toast("error", `Stok tidak cocok dengan total batch: ${badBatch.map((b) => b.name).join(", ")}`);
+              } else {
+                toast("ok", "Semua stok cocok dengan kartu stok dan batch");
+              }
             }}
           >
             Cek konsistensi stok
@@ -567,7 +574,7 @@ function PenggunaTab() {
           </div>
           <div className="rounded-lg bg-page p-3">
             <div className="font-bold text-sky-800">Gudang (gudang)</div>
-            <p className="mt-1 text-ink-soft">Produk (tambah/kelola satuan & barcode, tidak bisa ubah harga jual produk lama) dan stok (barang masuk, opname, kartu stok).</p>
+            <p className="mt-1 text-ink-soft">Pembelian (supplier, PO, penerimaan, hutang), Produk (kelola satuan & barcode tanpa ubah harga jual lama), dan Stok (barang masuk, repack, batch, opname).</p>
           </div>
         </div>
       </section>

@@ -4,6 +4,7 @@ import { Empty, PageHeader, Stat, errText, useToast } from "../components/ui";
 import { printReceivables, printSalesReport } from "../components/ReportPrint";
 import { salesReport, totalReceivable } from "../services/reports";
 import { receivablesSummary, type ReceivableRow } from "../services/receivables";
+import { supplierPayablesSummary, totalSupplierPayable, type SupplierPayableRow } from "../services/purchasing";
 import { rupiah } from "../lib/format";
 import { addDays, todayLocal } from "../lib/time";
 
@@ -26,12 +27,16 @@ export default function Laporan() {
   const [r, setR] = useState<Report>();
   const [receivable, setReceivable] = useState(0);
   const [debts, setDebts] = useState<ReceivableRow[]>([]);
+  const [payable, setPayable] = useState(0);
+  const [supDebts, setSupDebts] = useState<SupplierPayableRow[]>([]);
   useEffect(() => {
     void salesReport(range.from, range.to).then(setR);
   }, [range]);
   useEffect(() => {
     void totalReceivable().then(setReceivable);
     void receivablesSummary().then(setDebts);
+    void totalSupplierPayable().then(setPayable);
+    void supplierPayablesSummary().then(setSupDebts);
   }, []);
 
   const days = useMemo(() => {
@@ -196,6 +201,41 @@ export default function Laporan() {
                     {d.next_due ? d.next_due.split("-").reverse().join("/") : "—"}
                   </td>
                   <td className="td num text-right font-semibold text-kunyit-700">{rupiah(d.outstanding)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="panel mt-5 overflow-hidden">
+        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+          <h2 className="font-bold">Hutang supplier</h2>
+          <span className={`num text-sm font-bold ${payable ? "text-cabai-500" : "text-ink-mute"}`}>Total {rupiah(payable)}</span>
+        </div>
+        {supDebts.length === 0 ? (
+          <Empty title="Tidak ada hutang supplier berjalan" />
+        ) : (
+          <table className="w-full">
+            <thead className="bg-page">
+              <tr>
+                <th className="th">Supplier</th>
+                <th className="th text-right">Penerimaan</th>
+                <th className="th">Terlama</th>
+                <th className="th">Jatuh tempo terdekat</th>
+                <th className="th text-right">Sisa hutang</th>
+              </tr>
+            </thead>
+            <tbody>
+              {supDebts.map((d) => (
+                <tr key={d.supplier_id}>
+                  <td className="td font-semibold">{d.name}</td>
+                  <td className="td num text-right">{d.receipts}</td>
+                  <td className="td num text-ink-soft">{d.oldest.slice(0, 10).split("-").reverse().join("/")}</td>
+                  <td className={`td num ${d.next_due && d.next_due < todayLocal() ? "font-semibold text-cabai-500" : "text-ink-soft"}`}>
+                    {d.next_due ? d.next_due.split("-").reverse().join("/") : "—"}
+                  </td>
+                  <td className="td num text-right font-semibold text-cabai-500">{rupiah(d.outstanding)}</td>
                 </tr>
               ))}
             </tbody>

@@ -1,6 +1,6 @@
 import type { Role, User } from "./types";
 
-export type PageId = "penjualan" | "pelanggan" | "produk" | "stok" | "shift" | "laporan" | "pengaturan";
+export type PageId = "penjualan" | "pelanggan" | "pembelian" | "produk" | "stok" | "shift" | "laporan" | "pengaturan";
 
 export type Permission =
   | "sale:create"
@@ -28,9 +28,9 @@ export const ROLE_LABEL: Record<Role, string> = {
 };
 
 export const ROLE_PAGES: Record<Role, PageId[]> = {
-  owner: ["penjualan", "pelanggan", "produk", "stok", "shift", "laporan", "pengaturan"],
+  owner: ["penjualan", "pelanggan", "pembelian", "produk", "stok", "shift", "laporan", "pengaturan"],
   kasir: ["penjualan", "pelanggan", "shift"],
-  gudang: ["produk", "stok"],
+  gudang: ["pembelian", "produk", "stok"],
 };
 
 const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {

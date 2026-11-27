@@ -6,6 +6,7 @@ import { priceCart } from "../services/pricing";
 import { stockMoveStmts } from "../services/stock";
 import { getCustomerPrices, saveCustomer, saveCustomerPrices } from "../services/customers";
 import { ensureDefaultUsers } from "../services/auth";
+import { saveSupplier } from "../services/purchasing";
 import type { CartLine, PaymentMethod } from "../services/types";
 
 /** `khusus` = contoh harga khusus untuk pelanggan grosir demo (0 = tidak ada). */
@@ -171,10 +172,29 @@ export async function seedDemo(withHistory: boolean) {
   await ensureDefaultUsers({ demoAccounts: true });
   await seedProducts(withHistory ? 3 : 1);
   await seedCustomers();
+  await saveSupplier({ name: "PT Sumber Pangan Jaya", phone: "022-7788-1100", address: "Jl. Industri Barat No. 45, Bandung", note: "Supplier makaroni & kerupuk", active: true });
+  await saveSupplier({ name: "CV Bumbu Nusantara", phone: "0811-2233-4455", address: "Kawasan Pergudangan Cikarang Blok B3", note: "Bumbu tabur & saus", active: true });
   if (withHistory) {
     await seedHistory();
     // Stok awal dicatat sebelum riwayat penjualan supaya kartu stok urut secara waktu.
     await db().execute("UPDATE stock_movements SET created_at = ? WHERE type = 'initial'", [`${addDays(todayLocal(), -7)} 07:00:00`]);
+    // Selaraskan product_batches dengan stok akhir pasca-riwayat demo agar verifyBatches() konsisten.
+    const prods = await db().select<{ id: number; stock_base: number; avg_cost: number; created_at: string }>(
+      "SELECT id, stock_base, avg_cost, created_at FROM products WHERE track_stock = 1",
+    );
+    const today = todayLocal();
+    const stmts: Stmt[] = [{ sql: "DELETE FROM product_batches" }];
+    prods.forEach((p, idx) => {
+      if (p.stock_base <= 0) return;
+      const exp = idx % 4 === 0 ? addDays(today, 18) : idx % 4 === 1 ? addDays(today, 45) : null;
+      const batchNo = exp ? `B-${today.slice(2, 7).replace("-", "")}-${String(idx + 1).padStart(2, "0")}` : "STOK-AWAL";
+      stmts.push({
+        sql: `INSERT INTO product_batches(id, product_id, batch_no, expiry_date, qty_base, unit_cost, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        params: [newId(), p.id, batchNo, exp, p.stock_base, p.avg_cost, p.created_at],
+      });
+    });
+    await db().batch(stmts);
   }
   return nowLocal();
 }

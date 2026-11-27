@@ -180,6 +180,13 @@ export async function saveProduct(p: ProductInput): Promise<number> {
           params: [newId(), now, init, cost, init],
         },
       );
+      if (p.track_stock) {
+        stmts.push({
+          sql: `INSERT INTO product_batches(id, product_id, batch_no, expiry_date, qty_base, unit_cost, created_at)
+                VALUES (?, ${NEW}, 'STOK-AWAL', NULL, ?, ?, ?)`,
+          params: [newId(), init, cost, now],
+        });
+      }
     }
     await db().batch(stmts);
     const [row] = await db().select<{ id: number }>("SELECT MAX(id) AS id FROM products");

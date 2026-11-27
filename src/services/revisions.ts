@@ -10,6 +10,7 @@ import { assertPermission, can } from "./session";
 import { getSettings } from "./settings";
 import { currentShift } from "./shifts";
 import { stockMoveStmts } from "./stock";
+import { batchDeltaStmts } from "./batches";
 import type { CartLine, Customer, Fulfillment, PaymentMethod, SaleRevision } from "./types";
 
 /**
@@ -186,6 +187,7 @@ export async function reviseSale(saleId: string, input: ReviseInput) {
   for (const [productId, d] of delta) {
     stmts.push(...stockMoveStmts({ productId, qtyBase: d, type: d < 0 ? "sale" : "void", at, refType: "sale", refId: saleId, note: label }));
   }
+  stmts.push(...(await batchDeltaStmts(delta, at)));
   if (payNow > 0) {
     stmts.push({
       sql: `INSERT INTO sale_payments(id, sale_id, customer_id, shift_id, created_at, method, amount, cashier, note)

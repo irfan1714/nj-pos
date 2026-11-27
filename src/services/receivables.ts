@@ -89,10 +89,17 @@ export async function payReceivable(input: PayInput) {
     left -= part;
     allocations.push({ saleId: o.id, invoiceNo: o.invoice_no, amount: part });
     stmts.push({
-      sql: `INSERT INTO sale_payments(id, sale_id, customer_id, shift_id, created_at, method, amount, cashier, note)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO sale_payments(id, sale_id, customer_id, shift_id, created_at, method, amount, kind, cashier, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'receivable', ?, ?)`,
       params: [newId(), o.id, input.customerId, shift?.id ?? null, at, input.method, part, shift?.cashier ?? null, input.note?.trim() || null],
     });
+    // Jika pembayaran ini melunasi pesanan kirim yang sedang berstatus 'terkirim', otomatis maju ke 'lunas'.
+    if (part === o.balance) {
+      stmts.push({
+        sql: "UPDATE delivery_orders SET status = 'lunas', paid_at = ? WHERE sale_id = ? AND status = 'terkirim'",
+        params: [at, o.id],
+      });
+    }
   }
   await db().batch(stmts);
   return allocations;
@@ -101,7 +108,8 @@ export async function payReceivable(input: PayInput) {
 export async function customerPayments(customerId: number, limit = 100) {
   return db().select<SalePayment & { invoice_no: string }>(
     `SELECT p.*, s.invoice_no FROM sale_payments p JOIN sales s ON s.id = p.sale_id
-     WHERE p.customer_id = ? ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?`,
+     WHERE p.customer_id = ? AND COALESCE(p.kind, 'receivable') <> 'checkout'
+     ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?`,
     [customerId, limit],
   );
 }

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
-import { BarChart3, Boxes, Clock, KeyRound, LogOut, Package, Settings as Gear, ShoppingCart, Users } from "lucide-react";
+import { BarChart3, Boxes, ClipboardList, Clock, KeyRound, LogOut, Package, Settings as Gear, ShoppingCart, Users } from "lucide-react";
 import { useApp } from "./components/app-state";
 import { Modal, errText, useToast } from "./components/ui";
 import { changeOwnPassword } from "./services/auth";
 import { canAccessPage, ROLE_LABEL, type PageId } from "./services/session";
 import Login from "./pages/Login";
 import Penjualan from "./pages/Penjualan";
+import Pembelian from "./pages/Pembelian";
 import Produk from "./pages/Produk";
 import Pelanggan from "./pages/Pelanggan";
 import Stok from "./pages/Stok";
@@ -16,6 +17,7 @@ import Pengaturan from "./pages/Pengaturan";
 const PAGES: { id: PageId; label: string; icon: typeof ShoppingCart; el: ComponentType }[] = [
   { id: "penjualan", label: "Penjualan", icon: ShoppingCart, el: Penjualan },
   { id: "pelanggan", label: "Pelanggan", icon: Users, el: Pelanggan },
+  { id: "pembelian", label: "Pembelian", icon: ClipboardList, el: Pembelian },
   { id: "produk", label: "Produk", icon: Package, el: Produk },
   { id: "stok", label: "Stok", icon: Boxes, el: Stok },
   { id: "shift", label: "Shift", icon: Clock, el: Shift },

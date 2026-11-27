@@ -81,8 +81,8 @@ export async function shiftSummary(shiftId: string): Promise<ShiftSummary> {
      FROM sales WHERE shift_id = ? AND status = 'paid' GROUP BY payment_method`,
     [shiftId],
   );
-  const pays = await db().select<{ method: string; amount: number }>(
-    "SELECT method, SUM(amount) AS amount FROM sale_payments WHERE shift_id = ? AND status = 'ok' GROUP BY method",
+  const pays = await db().select<{ method: string; kind: string; amount: number }>(
+    "SELECT method, kind, SUM(amount) AS amount FROM sale_payments WHERE shift_id = ? AND status = 'ok' GROUP BY method, kind",
     [shiftId],
   );
   const refundRows = await db().select<{ method: string; amount: number }>(
@@ -110,7 +110,8 @@ export async function shiftSummary(shiftId: string): Promise<ShiftSummary> {
   let receivablePaid = 0;
   for (const p of pays) {
     byMethod[p.method] += p.amount;
-    receivablePaid += p.amount;
+    if (p.kind === "checkout") received += p.amount;
+    else receivablePaid += p.amount;
   }
   let refunds = 0;
   for (const r of refundRows) {
