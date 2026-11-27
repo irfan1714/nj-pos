@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Search, Trash2 } from "lucide-react";
 import { Empty, Modal, MoneyInput, PageHeader, errText, useToast } from "../components/ui";
 import { describeStock, listCategories, listProducts, saveProduct, type ProductInput, type UnitInput } from "../services/products";
-import type { Category, ProductWithUnits } from "../services/types";
+import { listProductBatches } from "../services/batches";
+import type { Category, ProductBatch, ProductWithUnits } from "../services/types";
 import { parseQty, rupiah } from "../lib/format";
+import { todayLocal } from "../lib/time";
 
 export default function Produk() {
   const toast = useToast();
@@ -156,6 +158,11 @@ function ProductForm({
   const [initUnit, setInitUnit] = useState(0);
   const [initCost, setInitCost] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [batches, setBatches] = useState<ProductBatch[]>([]);
+  useEffect(() => {
+    if (product?.id) void listProductBatches(product.id).then(setBatches);
+    else setBatches([]);
+  }, [product?.id]);
 
   const set = <K extends keyof ProductInput>(k: K, v: ProductInput[K]) => setF((x) => ({ ...x, [k]: v }));
   const setUnit = (i: number, patch: Partial<UnitInput>) =>
@@ -292,7 +299,43 @@ function ProductForm({
           </div>
         </>
       )}
-      {product && <p className="mt-6 text-ink-soft">Stok diubah lewat menu Stok (barang masuk atau opname), supaya setiap perubahan tercatat.</p>}
+      {product && (
+        <>
+          <h3 className="mt-6 font-bold">Stok per batch</h3>
+          <p className="text-ink-soft">
+            Total stok produk: <b className="num text-ink">{describeStock(product)}</b> · jumlah seluruh batch:{" "}
+            <b className="num text-ink">{describeStock(product, batches.reduce((s, b) => s + b.qty_base, 0))}</b>.
+            Stok diubah lewat menu Pembelian atau Stok (barang masuk / opname / repack).
+          </p>
+          {batches.length > 0 && (
+            <div className="mt-2 overflow-hidden rounded-xl ring-1 ring-line">
+              <table className="w-full text-sm">
+                <thead className="bg-page">
+                  <tr>
+                    <th className="th">No. batch</th>
+                    <th className="th">Kedaluwarsa</th>
+                    <th className="th text-right">Stok</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {batches.map((b) => {
+                    const expired = !!b.expiry_date && b.expiry_date < todayLocal();
+                    return (
+                      <tr key={b.id}>
+                        <td className="td font-semibold">{b.batch_no}</td>
+                        <td className={`td num ${expired ? "font-semibold text-cabai-500" : "text-ink-soft"}`}>
+                          {b.expiry_date ? `${b.expiry_date.split("-").reverse().join("/")}${expired ? " (kadaluwarsa)" : ""}` : "—"}
+                        </td>
+                        <td className="td num text-right font-semibold">{describeStock(product, b.qty_base)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </Modal>
   );
 }

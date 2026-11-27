@@ -13,7 +13,9 @@ const fmtDate = (ymd: string) => ymd.split("-").reverse().join("/");
 export function ReceiptView({ doc, settings }: { doc: Pick<SaleDoc, "sale" | "items" | "payments" | "refunds">; settings: Settings }) {
   const { sale, items, payments } = doc;
   const wide = settings.receipt_width === "80";
-  const later = payments.filter((p) => p.status === "ok").reduce((s, p) => s + p.amount, 0);
+  const checkoutPays = payments.filter((p) => p.status === "ok" && p.kind === "checkout");
+  const later = payments.filter((p) => p.status === "ok" && p.kind !== "checkout").reduce((s, p) => s + p.amount, 0);
+  const splitChange = checkoutPays.reduce((s, p) => s + Math.max(0, (p.tendered ?? p.amount) - p.amount), 0);
   const refunded = doc.refunds.reduce((s, r) => s + r.amount, 0);
   return (
     <div
@@ -56,8 +58,19 @@ export function ReceiptView({ doc, settings }: { doc: Pick<SaleDoc, "sale" | "it
       <Row l="Subtotal" r={rp(sale.subtotal)} />
       {sale.discount > 0 && <Row l="Diskon nota" r={`-${rp(sale.discount)}`} />}
       <Row l="TOTAL" r={rp(sale.total)} bold />
-      {sale.paid > 0 && <Row l={METHOD[sale.payment_method]} r={rp(sale.paid)} />}
-      {sale.change_amount > 0 && <Row l="Kembali" r={rp(sale.change_amount)} />}
+      {checkoutPays.length > 0 ? (
+        <>
+          {checkoutPays.map((p) => (
+            <Row key={p.id} l={METHOD[p.method] ?? p.method} r={rp(p.tendered ?? p.amount)} />
+          ))}
+          {splitChange > 0 && <Row l="Kembali" r={rp(splitChange)} />}
+        </>
+      ) : (
+        <>
+          {sale.paid > 0 && <Row l={METHOD[sale.payment_method]} r={rp(sale.paid)} />}
+          {sale.change_amount > 0 && <Row l="Kembali" r={rp(sale.change_amount)} />}
+        </>
+      )}
       {later > 0 && <Row l="Pembayaran berikutnya" r={rp(later)} />}
       {refunded > 0 && <Row l="Dikembalikan" r={`-${rp(refunded)}`} />}
       {sale.balance > 0 && sale.status === "paid" && (

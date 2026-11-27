@@ -246,6 +246,190 @@ export const MIGRATIONS: { version: number; name: string; sql: string[] }[] = [
       `CREATE INDEX idx_held_created ON held_carts(created_at)`,
     ],
   },
+  {
+    version: 6,
+    name: "sprint 2: split payment, pembelian, hutang supplier, batch, repack, pesanan kirim",
+    sql: [
+      // PB-10: Split payment disimpan sebagai baris sale_payments dengan kind = 'checkout'.
+      `ALTER TABLE sale_payments ADD COLUMN kind TEXT NOT NULL DEFAULT 'receivable'`,
+      `ALTER TABLE sale_payments ADD COLUMN tendered INTEGER`,
+      // PB-15 & PB-16: Info sopir & kendaraan pada nota / surat jalan.
+      `ALTER TABLE sales ADD COLUMN driver_name TEXT`,
+      `ALTER TABLE sales ADD COLUMN vehicle_no TEXT`,
+      // PB-14: Tambah jenis 'repack' pada buku besar stok tanpa kehilangan data lama.
+      `CREATE TABLE stock_movements_v6 (
+        id            TEXT PRIMARY KEY,
+        product_id    INTEGER NOT NULL REFERENCES products(id),
+        created_at    TEXT NOT NULL,
+        type          TEXT NOT NULL CHECK (type IN ('initial','in','sale','void','adjust','repack')),
+        qty_base      INTEGER NOT NULL,
+        unit_cost     REAL,
+        balance_after INTEGER NOT NULL,
+        ref_type      TEXT,
+        ref_id        TEXT,
+        note          TEXT
+      )`,
+      `INSERT INTO stock_movements_v6 SELECT * FROM stock_movements`,
+      `DROP TABLE stock_movements`,
+      `ALTER TABLE stock_movements_v6 RENAME TO stock_movements`,
+      `CREATE INDEX idx_moves_product ON stock_movements(product_id, created_at)`,
+      // PB-11: Supplier, purchase order, dan penerimaan barang.
+      `CREATE TABLE suppliers (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL,
+        phone      TEXT,
+        address    TEXT,
+        note       TEXT,
+        active     INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_suppliers_name ON suppliers(name)`,
+      `CREATE TABLE purchase_orders (
+        id          TEXT PRIMARY KEY,
+        po_no       TEXT NOT NULL UNIQUE,
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+        status      TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','ordered','partial','received','cancelled')),
+        created_at  TEXT NOT NULL,
+        ordered_at  TEXT,
+        received_at TEXT,
+        due_date    TEXT,
+        total       INTEGER NOT NULL DEFAULT 0,
+        note        TEXT
+      )`,
+      `CREATE INDEX idx_po_supplier ON purchase_orders(supplier_id)`,
+      `CREATE TABLE purchase_order_items (
+        id           TEXT PRIMARY KEY,
+        po_id        TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+        product_id   INTEGER NOT NULL REFERENCES products(id),
+        unit_id      INTEGER REFERENCES product_units(id),
+        product_name TEXT NOT NULL,
+        unit_name    TEXT NOT NULL,
+        factor       INTEGER NOT NULL CHECK (factor > 0),
+        qty_ordered  REAL NOT NULL CHECK (qty_ordered > 0),
+        qty_received REAL NOT NULL DEFAULT 0,
+        unit_cost    INTEGER NOT NULL CHECK (unit_cost >= 0),
+        line_total   INTEGER NOT NULL
+      )`,
+      `CREATE INDEX idx_po_items_po ON purchase_order_items(po_id)`,
+      `CREATE TABLE goods_receipts (
+        id           TEXT PRIMARY KEY,
+        receipt_no   TEXT NOT NULL UNIQUE,
+        po_id        TEXT REFERENCES purchase_orders(id),
+        supplier_id  INTEGER NOT NULL REFERENCES suppliers(id),
+        received_at  TEXT NOT NULL,
+        total        INTEGER NOT NULL DEFAULT 0,
+        paid_initial INTEGER NOT NULL DEFAULT 0,
+        pay_method   TEXT CHECK (pay_method IN ('tunai','qris','transfer')),
+        due_date     TEXT,
+        note         TEXT
+      )`,
+      `CREATE INDEX idx_gr_po ON goods_receipts(po_id)`,
+      `CREATE INDEX idx_gr_supplier ON goods_receipts(supplier_id)`,
+      `CREATE TABLE goods_receipt_items (
+        id           TEXT PRIMARY KEY,
+        receipt_id   TEXT NOT NULL REFERENCES goods_receipts(id) ON DELETE CASCADE,
+        po_item_id   TEXT REFERENCES purchase_order_items(id),
+        product_id   INTEGER NOT NULL REFERENCES products(id),
+        unit_id      INTEGER REFERENCES product_units(id),
+        product_name TEXT NOT NULL,
+        unit_name    TEXT NOT NULL,
+        factor       INTEGER NOT NULL CHECK (factor > 0),
+        qty          REAL NOT NULL CHECK (qty > 0),
+        qty_base     INTEGER NOT NULL CHECK (qty_base > 0),
+        unit_cost    INTEGER NOT NULL CHECK (unit_cost >= 0),
+        line_total   INTEGER NOT NULL,
+        batch_no     TEXT,
+        expiry_date  TEXT
+      )`,
+      `CREATE INDEX idx_gr_items_receipt ON goods_receipt_items(receipt_id)`,
+      // PB-12: Pembayaran hutang supplier (append-only, salah input di-void).
+      `CREATE TABLE supplier_payments (
+        id          TEXT PRIMARY KEY,
+        receipt_id  TEXT NOT NULL REFERENCES goods_receipts(id),
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+        created_at  TEXT NOT NULL,
+        method      TEXT NOT NULL CHECK (method IN ('tunai','qris','transfer')),
+        amount      INTEGER NOT NULL CHECK (amount > 0),
+        note        TEXT,
+        status      TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok','void')),
+        void_reason TEXT,
+        voided_at   TEXT
+      )`,
+      `CREATE INDEX idx_sup_pay_receipt ON supplier_payments(receipt_id)`,
+      `CREATE INDEX idx_sup_pay_supplier ON supplier_payments(supplier_id)`,
+      // PB-13: Batch & tanggal kedaluwarsa. Jumlah qty_base per produk selalu sama dengan products.stock_base.
+      `CREATE TABLE product_batches (
+        id          TEXT PRIMARY KEY,
+        product_id  INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        batch_no    TEXT NOT NULL,
+        expiry_date TEXT,
+        qty_base    INTEGER NOT NULL DEFAULT 0,
+        unit_cost   REAL NOT NULL DEFAULT 0,
+        receipt_id  TEXT REFERENCES goods_receipts(id),
+        created_at  TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_batches_product ON product_batches(product_id, expiry_date)`,
+      `INSERT INTO product_batches(id, product_id, batch_no, expiry_date, qty_base, unit_cost, created_at)
+       SELECT 'init-' || id, id, 'STOK-AWAL', NULL, stock_base, avg_cost, created_at
+       FROM products WHERE track_stock = 1 AND stock_base <> 0`,
+      // PB-14: Riwayat repack (pecah karung / bal menjadi produk eceran).
+      `CREATE TABLE repacks (
+        id                TEXT PRIMARY KEY,
+        created_at        TEXT NOT NULL,
+        source_product_id INTEGER NOT NULL REFERENCES products(id),
+        source_qty_base   INTEGER NOT NULL CHECK (source_qty_base > 0),
+        target_product_id INTEGER NOT NULL REFERENCES products(id),
+        target_qty_base   INTEGER NOT NULL CHECK (target_qty_base > 0),
+        source_cost_total INTEGER NOT NULL DEFAULT 0,
+        note              TEXT
+      )`,
+      `CREATE INDEX idx_repacks_created ON repacks(created_at)`,
+      // PB-15: Alur pesanan grosir kirim (draft -> konfirmasi -> siap_kirim -> terkirim -> lunas).
+      `CREATE TABLE delivery_orders (
+        id            TEXT PRIMARY KEY,
+        order_no      TEXT NOT NULL UNIQUE,
+        customer_id   INTEGER NOT NULL REFERENCES customers(id),
+        customer_name TEXT NOT NULL,
+        ship_address  TEXT,
+        driver_name   TEXT,
+        vehicle_no    TEXT,
+        status        TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','konfirmasi','siap_kirim','terkirim','lunas')),
+        created_at    TEXT NOT NULL,
+        confirmed_at  TEXT,
+        ready_at      TEXT,
+        shipped_at    TEXT,
+        paid_at       TEXT,
+        due_date      TEXT,
+        subtotal      INTEGER NOT NULL DEFAULT 0,
+        discount      INTEGER NOT NULL DEFAULT 0,
+        total         INTEGER NOT NULL DEFAULT 0,
+        dp_amount     INTEGER NOT NULL DEFAULT 0,
+        dp_method     TEXT CHECK (dp_method IN ('tunai','qris','transfer')),
+        sale_id       TEXT REFERENCES sales(id),
+        note          TEXT
+      )`,
+      `CREATE INDEX idx_do_status ON delivery_orders(status)`,
+      `CREATE INDEX idx_do_customer ON delivery_orders(customer_id)`,
+      `CREATE TABLE delivery_order_items (
+        id           TEXT PRIMARY KEY,
+        order_id     TEXT NOT NULL REFERENCES delivery_orders(id) ON DELETE CASCADE,
+        product_id   INTEGER NOT NULL REFERENCES products(id),
+        unit_id      INTEGER REFERENCES product_units(id),
+        product_name TEXT NOT NULL,
+        unit_name    TEXT NOT NULL,
+        qty          REAL NOT NULL CHECK (qty > 0),
+        factor       INTEGER NOT NULL CHECK (factor > 0),
+        qty_base     INTEGER NOT NULL CHECK (qty_base > 0),
+        price_type   TEXT NOT NULL CHECK (price_type IN ('retail','grosir','manual')),
+        unit_price   INTEGER NOT NULL,
+        discount     INTEGER NOT NULL DEFAULT 0,
+        discount_pct REAL NOT NULL DEFAULT 0,
+        line_total   INTEGER NOT NULL
+      )`,
+      `CREATE INDEX idx_do_items_order ON delivery_order_items(order_id)`,
+    ],
+  },
 ];
 
 export const DEFAULT_SETTINGS: Record<string, string> = {

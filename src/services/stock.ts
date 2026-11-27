@@ -1,6 +1,7 @@
 import { db, type Stmt } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
+import { batchDeltaStmts, batchReceiveStmts } from "./batches";
 import type { StockMovement } from "./types";
 
 /**
@@ -52,6 +53,8 @@ export interface StockInLine {
   qtyBase: number;
   /** Modal per satuan dasar. */
   costPerBase: number;
+  batchNo?: string | null;
+  expiryDate?: string | null;
 }
 
 /** Barang masuk (pembelian sederhana / restock). */
@@ -60,8 +63,18 @@ export async function stockIn(lines: StockInLine[], note: string) {
   if (valid.length === 0) throw new Error("Belum ada barang yang diisi");
   const at = nowLocal();
   const ref = newId();
-  await db().batch(
-    valid.flatMap((l) =>
+  const batchStmts = await batchReceiveStmts(
+    valid.map((l) => ({
+      productId: l.productId,
+      qtyBase: Math.round(l.qtyBase),
+      batchNo: l.batchNo,
+      expiryDate: l.expiryDate,
+      unitCost: Math.max(0, l.costPerBase),
+    })),
+    at,
+  );
+  await db().batch([
+    ...valid.flatMap((l) =>
       stockMoveStmts({
         productId: l.productId,
         qtyBase: Math.round(l.qtyBase),
@@ -73,7 +86,8 @@ export async function stockIn(lines: StockInLine[], note: string) {
         note: note || "Barang masuk",
       }),
     ),
-  );
+    ...batchStmts,
+  ]);
 }
 
 /** Stok opname / penyesuaian: set stok fisik, sistem mencatat selisihnya. */
@@ -82,9 +96,12 @@ export async function adjustStock(productId: number, countedBase: number, note: 
   if (!p) throw new Error("Produk tidak ditemukan");
   const diff = Math.round(countedBase) - p.stock_base;
   if (diff === 0) return 0;
-  await db().batch(
-    stockMoveStmts({ productId, qtyBase: diff, type: "adjust", at: nowLocal(), refType: "adjust", note: note || "Penyesuaian stok" }),
-  );
+  const at = nowLocal();
+  const batchStmts = await batchDeltaStmts(new Map([[productId, diff]]), at);
+  await db().batch([
+    ...stockMoveStmts({ productId, qtyBase: diff, type: "adjust", at, refType: "adjust", note: note || "Penyesuaian stok" }),
+    ...batchStmts,
+  ]);
   return diff;
 }
 
