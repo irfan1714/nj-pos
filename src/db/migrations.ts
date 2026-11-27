@@ -12,7 +12,7 @@ import { nowLocal } from "../lib/time";
  *  - `stock_movements` adalah buku besar stok: hanya ditambah, tidak pernah diedit.
  *    `products.stock_base` hanyalah cache yang selalu diperbarui di transaksi yang sama.
  *  - Harga & HPP disalin ke `sale_items`, jadi nota lama tidak berubah kalau harga master diubah.
- *  - Sisa piutang nota = total − (paid − change_amount) − Σ sale_payments yang tidak di-void + Σ sale_refunds.
+ *  - Sisa piutang nota = total − (paid − change_amount) − Σ sale_payments yang tidak di-void + Σ sale_refunds − Σ sale_returns.
  */
 export const MIGRATIONS: { version: number; name: string; sql: string[] }[] = [
   {
@@ -246,6 +246,92 @@ export const MIGRATIONS: { version: number; name: string; sql: string[] }[] = [
       `CREATE INDEX idx_held_created ON held_carts(created_at)`,
     ],
   },
+  {
+    version: 6,
+    name: "sprint 3: login, role, audit log, retur, backup otomatis",
+    sql: [
+      `CREATE TABLE users (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name          TEXT NOT NULL,
+        role          TEXT NOT NULL CHECK (role IN ('owner','kasir','gudang')),
+        password_hash TEXT NOT NULL,
+        active        INTEGER NOT NULL DEFAULT 1,
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL
+      )`,
+      `ALTER TABLE cash_shifts ADD COLUMN user_id INTEGER REFERENCES users(id)`,
+      // Audit log append-only untuk aksi sensitif (void, ubah harga, opname, retur, revisi, pengguna, backup).
+      `CREATE TABLE audit_logs (
+        id          TEXT PRIMARY KEY,
+        created_at  TEXT NOT NULL,
+        user_id     INTEGER REFERENCES users(id),
+        username    TEXT,
+        user_name   TEXT,
+        user_role   TEXT,
+        action      TEXT NOT NULL,
+        entity_type TEXT,
+        entity_id   TEXT,
+        summary     TEXT NOT NULL,
+        detail_json TEXT
+      )`,
+      `CREATE INDEX idx_audit_created ON audit_logs(created_at)`,
+      `CREATE INDEX idx_audit_action ON audit_logs(action)`,
+      // Tambah jenis 'return' pada buku besar stok tanpa merusak data lama.
+      `CREATE TABLE stock_movements_v6 (
+        id            TEXT PRIMARY KEY,
+        product_id    INTEGER NOT NULL REFERENCES products(id),
+        created_at    TEXT NOT NULL,
+        type          TEXT NOT NULL CHECK (type IN ('initial','in','sale','void','adjust','return')),
+        qty_base      INTEGER NOT NULL,
+        unit_cost     REAL,
+        balance_after INTEGER NOT NULL,
+        ref_type      TEXT,
+        ref_id        TEXT,
+        note          TEXT
+      )`,
+      `INSERT INTO stock_movements_v6 SELECT * FROM stock_movements`,
+      `DROP TABLE stock_movements`,
+      `ALTER TABLE stock_movements_v6 RENAME TO stock_movements`,
+      `CREATE INDEX idx_moves_product ON stock_movements(product_id, created_at)`,
+      // Retur transaksi lama (bisa sebagian atau penuh, dari shift tutup sekalipun).
+      `CREATE TABLE sale_returns (
+        id             TEXT PRIMARY KEY,
+        return_no      TEXT NOT NULL UNIQUE,
+        sale_id        TEXT NOT NULL REFERENCES sales(id),
+        customer_id    INTEGER REFERENCES customers(id),
+        shift_id       TEXT REFERENCES cash_shifts(id),
+        user_id        INTEGER REFERENCES users(id),
+        cashier        TEXT,
+        created_at     TEXT NOT NULL,
+        reason         TEXT NOT NULL,
+        total          INTEGER NOT NULL CHECK (total > 0),
+        cost_total     INTEGER NOT NULL DEFAULT 0,
+        credit_applied INTEGER NOT NULL DEFAULT 0,
+        refund_amount  INTEGER NOT NULL DEFAULT 0,
+        refund_method  TEXT CHECK (refund_method IS NULL OR refund_method IN ('tunai','qris','transfer')),
+        note           TEXT
+      )`,
+      `CREATE INDEX idx_returns_sale ON sale_returns(sale_id)`,
+      `CREATE INDEX idx_returns_created ON sale_returns(created_at)`,
+      `CREATE TABLE sale_return_items (
+        id           TEXT PRIMARY KEY,
+        return_id    TEXT NOT NULL REFERENCES sale_returns(id) ON DELETE CASCADE,
+        sale_item_id TEXT NOT NULL REFERENCES sale_items(id),
+        product_id   INTEGER NOT NULL REFERENCES products(id),
+        product_name TEXT NOT NULL,
+        unit_name    TEXT NOT NULL,
+        qty          REAL NOT NULL CHECK (qty > 0),
+        factor       INTEGER NOT NULL,
+        qty_base     INTEGER NOT NULL CHECK (qty_base > 0),
+        unit_price   INTEGER NOT NULL,
+        line_total   INTEGER NOT NULL,
+        cost_total   INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX idx_return_items_return ON sale_return_items(return_id)`,
+      `CREATE INDEX idx_return_items_sale_item ON sale_return_items(sale_item_id)`,
+    ],
+  },
 ];
 
 export const DEFAULT_SETTINGS: Record<string, string> = {
@@ -263,8 +349,18 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   /** Info rekening di faktur, boleh banyak baris. */
   invoice_bank: "",
   invoice_note: "Barang yang sudah dibeli tidak dapat dikembalikan kecuali ada perjanjian.",
-  /** Boleh membuka & mengedit nota yang sudah selesai. Nanti dibatasi per role (Sprint 3). */
+  /** Boleh membuka & mengedit nota yang sudah selesai (khusus role owner). */
   allow_sale_edit: "1",
+  /** Backup otomatis terjadwal: "1" = aktif, "0" = nonaktif. */
+  auto_backup_enabled: "1",
+  /** Interval backup otomatis dalam jam (6, 12, 24, 168). */
+  auto_backup_interval_hours: "24",
+  /** Buat backup otomatis setiap kali shift ditutup. */
+  auto_backup_on_shift_close: "1",
+  /** Jumlah maksimal backup otomatis yang disimpan. */
+  auto_backup_keep: "10",
+  /** Waktu terakhir backup otomatis berhasil (YYYY-MM-DD HH:MM:SS). */
+  last_auto_backup_at: "",
 };
 
 export async function migrate(db: Db) {

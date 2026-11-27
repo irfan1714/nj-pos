@@ -7,6 +7,7 @@ import { ToastProvider } from "./components/ui";
 import { isTauri, openDb } from "./db/driver";
 import { migrate } from "./db/migrations";
 import { isEmpty, seedDemo } from "./db/seed";
+import { ensureDefaultUsers } from "./services/auth";
 
 async function boot() {
   const root = ReactDOM.createRoot(document.getElementById("root")!);
@@ -15,6 +16,7 @@ async function boot() {
     await migrate(db);
     // Versi browser adalah demo: isi data contoh otomatis. Versi desktop mulai kosong.
     if (!isTauri() && (await isEmpty())) await seedDemo(true);
+    await ensureDefaultUsers({ demoAccounts: !isTauri() });
     root.render(
       <React.StrictMode>
         <ToastProvider>

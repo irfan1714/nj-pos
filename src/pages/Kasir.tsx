@@ -12,6 +12,7 @@ import { deleteHeld, holdCart, listHeld, takeHeld, type HeldCart } from "../serv
 import { openShift } from "../services/shifts";
 import { getCustomer, getCustomerPrices, listCustomers, type CustomerRow } from "../services/customers";
 import { NO_PRICES, resolvePrice, type PriceMap } from "../services/pricing";
+import { can, ROLE_LABEL } from "../services/session";
 import type { CartLine, Customer, Fulfillment, PaymentMethod, ProductUnit, ProductWithUnits } from "../services/types";
 import { angka, parseQty, parseRupiah, rupiah } from "../lib/format";
 import { newId } from "../lib/id";
@@ -1142,6 +1143,8 @@ function PayModal({
   onClose: () => void;
   onPay: (r: PayResult) => Promise<void>;
 }) {
+  const { user } = useApp();
+  const canEditPrice = can("price:edit", user);
   const [method, setMethod] = useState<PaymentMethod>("tunai");
   // Pesanan kirim biasanya dibayar belakangan, jadi default tempo.
   const [credit, setCredit] = useState(!!customer && fulfillment === "kirim");
@@ -1166,7 +1169,7 @@ function PayModal({
       paid: credit || cash ? paid : total,
       credit,
       dueDate: credit ? dueDate : null,
-      rememberPrices: hasManual && remember,
+      rememberPrices: hasManual && canEditPrice && remember,
     });
     setBusy(false);
   };
@@ -1277,7 +1280,7 @@ function PayModal({
         </p>
       )}
 
-      {hasManual && customer && (
+      {hasManual && customer && canEditPrice && (
         <label className="mt-4 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
           Simpan harga yang diubah manual sebagai harga khusus {customer.name}
@@ -1524,8 +1527,8 @@ function NoteModal({ value, onClose, onSave }: { value: string; onClose: () => v
 }
 
 function OpenShiftInline({ onOpened }: { onOpened: () => Promise<void> }) {
+  const { user } = useApp();
   const toast = useToast();
-  const [name, setName] = useState("");
   const [cash, setCash] = useState(0);
   return (
     <form
@@ -1533,7 +1536,7 @@ function OpenShiftInline({ onOpened }: { onOpened: () => Promise<void> }) {
       onSubmit={async (e) => {
         e.preventDefault();
         try {
-          await openShift(name, cash);
+          await openShift(user?.name ?? "", cash);
           await onOpened();
           toast("ok", "Shift dibuka");
         } catch (err) {
@@ -1543,14 +1546,15 @@ function OpenShiftInline({ onOpened }: { onOpened: () => Promise<void> }) {
     >
       <h2 className="text-lg font-bold">Buka shift dulu</h2>
       <p className="mt-1 text-ink-soft">Shift mencatat siapa yang jaga kasir dan berapa uang di laci, supaya bisa dicocokkan saat tutup.</p>
-      <label className="label mt-5" htmlFor="kasir">
-        Nama kasir
-      </label>
-      <input id="kasir" className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+      <div className="label mt-5">Kasir (dari akun login)</div>
+      <div className="flex items-center justify-between rounded-lg border border-line bg-page px-3 py-2 font-semibold">
+        <span>{user?.name ?? "—"}</span>
+        {user && <span className="rounded bg-surface px-2 py-0.5 text-xs text-ink-soft ring-1 ring-line">{ROLE_LABEL[user.role]}</span>}
+      </div>
       <label className="label mt-3" htmlFor="modal">
         Uang awal di laci
       </label>
-      <MoneyInput id="modal" value={cash} onChange={setCash} />
+      <MoneyInput id="modal" value={cash} onChange={setCash} autoFocus />
       <button className="btn-primary mt-5 h-11" type="submit">
         Buka shift
       </button>

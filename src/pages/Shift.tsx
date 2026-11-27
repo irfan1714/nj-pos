@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "../components/app-state";
 import { Empty, Modal, MoneyInput, PageHeader, Stat, errText, useToast } from "../components/ui";
+import { ROLE_LABEL } from "../services/session";
 import { addCashMovement, closeShift, listShifts, openShift, shiftSummary, type ShiftSummary } from "../services/shifts";
 import type { Shift as ShiftT } from "../services/types";
 import { rupiah } from "../lib/format";
 import { fmtDateTime } from "../lib/time";
 
 export default function Shift() {
-  const { shift, refresh } = useApp();
+  const { shift, user, refresh } = useApp();
   const toast = useToast();
   const [sum, setSum] = useState<ShiftSummary>();
   const [history, setHistory] = useState<ShiftT[]>([]);
@@ -18,7 +19,6 @@ export default function Shift() {
   const [counted, setCounted] = useState(0);
   const [closeNote, setCloseNote] = useState("");
   const [result, setResult] = useState<{ expected: number; counted: number; diff: number } | null>(null);
-  const [name, setName] = useState("");
   const [opening, setOpening] = useState(0);
 
   const load = useCallback(async () => {
@@ -49,14 +49,17 @@ export default function Shift() {
           <h2 className="font-bold">Belum ada shift yang buka</h2>
           <div className="mt-4 grid gap-3">
             <div>
-              <label className="label" htmlFor="s-name">Nama kasir</label>
-              <input id="s-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+              <div className="label">Kasir (dari akun aktif)</div>
+              <div className="flex items-center justify-between rounded-lg border border-line bg-page px-3 py-2 font-semibold">
+                <span>{user?.name ?? "—"}</span>
+                {user && <span className="rounded bg-surface px-2 py-0.5 text-xs text-ink-soft ring-1 ring-line">{ROLE_LABEL[user.role]}</span>}
+              </div>
             </div>
             <div>
               <label className="label" htmlFor="s-open">Uang awal di laci</label>
-              <MoneyInput id="s-open" value={opening} onChange={setOpening} />
+              <MoneyInput id="s-open" value={opening} onChange={setOpening} autoFocus />
             </div>
-            <button className="btn-primary" onClick={() => run(() => openShift(name, opening), "Shift dibuka")}>Buka shift</button>
+            <button className="btn-primary" onClick={() => run(() => openShift(user?.name ?? "", opening), "Shift dibuka")}>Buka shift</button>
           </div>
         </div>
       ) : (

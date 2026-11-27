@@ -21,11 +21,20 @@ export async function salesReport(from: string, to: string) {
      FROM sales WHERE substr(created_at, 1, 10) BETWEEN ? AND ?`,
     range,
   );
-  const daily = await db().select<DailyRow>(
-    `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n, SUM(total) AS omzet, SUM(cost_total) AS hpp
-     FROM sales WHERE status = 'paid' AND substr(created_at, 1, 10) BETWEEN ? AND ?
-     GROUP BY day ORDER BY day`,
+  const [retTotals] = await db().select<{ n: number; total: number; hpp: number }>(
+    `SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS total, COALESCE(SUM(cost_total), 0) AS hpp
+     FROM sale_returns WHERE substr(created_at, 1, 10) BETWEEN ? AND ?`,
     range,
+  );
+  const daily = await db().select<DailyRow>(
+    `SELECT day, SUM(n) AS n, SUM(omzet) AS omzet, SUM(hpp) AS hpp FROM (
+       SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n, SUM(total) AS omzet, SUM(cost_total) AS hpp
+       FROM sales WHERE status = 'paid' AND substr(created_at, 1, 10) BETWEEN ? AND ? GROUP BY day
+       UNION ALL
+       SELECT substr(created_at, 1, 10) AS day, 0 AS n, -SUM(total) AS omzet, -SUM(cost_total) AS hpp
+       FROM sale_returns WHERE substr(created_at, 1, 10) BETWEEN ? AND ? GROUP BY day
+     ) GROUP BY day ORDER BY day`,
+    [...range, ...range],
   );
   const byChannel = await db().select<{ channel: string; n: number; omzet: number }>(
     `SELECT channel, COUNT(*) AS n, SUM(total) AS omzet FROM sales
@@ -66,14 +75,20 @@ export async function salesReport(from: string, to: string) {
      GROUP BY i.product_id ORDER BY omzet DESC LIMIT 15`,
     range,
   );
+  const returnsTotal = retTotals?.total ?? 0;
+  const returnsHpp = retTotals?.hpp ?? 0;
+  const omzet = (totals?.omzet ?? 0) - returnsTotal;
+  const hpp = (totals?.hpp ?? 0) - returnsHpp;
   return {
     totals: {
       n: totals?.n ?? 0,
-      omzet: totals?.omzet ?? 0,
-      hpp: totals?.hpp ?? 0,
+      omzet,
+      hpp,
       discount: totals?.discount ?? 0,
       voids: totals?.voids ?? 0,
-      laba: (totals?.omzet ?? 0) - (totals?.hpp ?? 0),
+      returnsCount: retTotals?.n ?? 0,
+      returnsTotal,
+      laba: omzet - hpp,
       /** Bagian omzet di rentang ini yang tidak dibayar saat nota dibuat (jadi piutang). */
       credit: totals?.credit ?? 0,
     },

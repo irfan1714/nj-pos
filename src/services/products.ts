@@ -1,6 +1,8 @@
 import { db, type Stmt } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
+import { auditLogStmt } from "./audit";
+import { assertPermission } from "./session";
 import type { Category, Product, ProductUnit, ProductWithUnits } from "./types";
 
 export async function listCategories() {
@@ -134,6 +136,7 @@ export function validateProduct(p: ProductInput): string | null {
 }
 
 export async function saveProduct(p: ProductInput): Promise<number> {
+  assertPermission("product:manage", "Role Anda tidak diizinkan mengubah data produk");
   const err = validateProduct(p);
   if (err) throw new Error(err);
 
@@ -184,7 +187,22 @@ export async function saveProduct(p: ProductInput): Promise<number> {
   }
 
   const productId = p.id;
-  const existing = await db().select<{ id: number }>("SELECT id FROM product_units WHERE product_id = ?", [productId]);
+  const existing = await db().select<{ id: number; name: string; price_retail: number }>(
+    "SELECT id, name, price_retail FROM product_units WHERE product_id = ?",
+    [productId],
+  );
+  const existingById = new Map(existing.map((e) => [e.id, e]));
+  const priceChanges: { unitId: number; unitName: string; from: number; to: number }[] = [];
+  for (const u of units) {
+    if (!u.id) continue;
+    const prev = existingById.get(u.id);
+    if (prev && prev.price_retail !== u.price_retail) {
+      priceChanges.push({ unitId: u.id, unitName: u.name.trim(), from: prev.price_retail, to: u.price_retail });
+    }
+  }
+  if (priceChanges.length > 0) {
+    assertPermission("price:edit", "Hanya pemilik toko yang dapat mengubah harga jual produk");
+  }
   const keep = new Set(units.filter((u) => u.id).map((u) => u.id!));
   const stmts: Stmt[] = [
     {
@@ -206,6 +224,20 @@ export async function saveProduct(p: ProductInput): Promise<number> {
       });
     } else stmts.push(unitInsert(productId, u, i));
   });
+  if (priceChanges.length > 0) {
+    stmts.push(
+      auditLogStmt({
+        action: "product_price_change",
+        entityType: "product",
+        entityId: productId,
+        summary: `Ubah harga ${p.name.trim()}: ${priceChanges
+          .map((c) => `${c.unitName} Rp${c.from.toLocaleString("id-ID")} → Rp${c.to.toLocaleString("id-ID")}`)
+          .join(", ")}`,
+        detail: { productId, productName: p.name.trim(), changes: priceChanges },
+        at: now,
+      }),
+    );
+  }
   await db().batch(stmts);
   return productId;
 }

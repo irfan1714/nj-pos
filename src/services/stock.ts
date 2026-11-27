@@ -1,6 +1,8 @@
 import { db, type Stmt } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
+import { auditLogStmt } from "./audit";
+import { assertPermission } from "./session";
 import type { StockMovement } from "./types";
 
 /**
@@ -56,6 +58,7 @@ export interface StockInLine {
 
 /** Barang masuk (pembelian sederhana / restock). */
 export async function stockIn(lines: StockInLine[], note: string) {
+  assertPermission("stock:in", "Role Anda tidak diizinkan mencatat barang masuk");
   const valid = lines.filter((l) => l.qtyBase > 0);
   if (valid.length === 0) throw new Error("Belum ada barang yang diisi");
   const at = nowLocal();
@@ -76,22 +79,38 @@ export async function stockIn(lines: StockInLine[], note: string) {
   );
 }
 
-/** Stok opname / penyesuaian: set stok fisik, sistem mencatat selisihnya. */
+/** Stok opname / penyesuaian: set stok fisik, sistem mencatat selisihnya dan audit log. */
 export async function adjustStock(productId: number, countedBase: number, note: string) {
-  const [p] = await db().select<{ stock_base: number }>("SELECT stock_base FROM products WHERE id = ?", [productId]);
-  if (!p) throw new Error("Produk tidak ditemukan");
-  const diff = Math.round(countedBase) - p.stock_base;
-  if (diff === 0) return 0;
-  await db().batch(
-    stockMoveStmts({ productId, qtyBase: diff, type: "adjust", at: nowLocal(), refType: "adjust", note: note || "Penyesuaian stok" }),
+  assertPermission("stock:opname", "Role Anda tidak diizinkan melakukan stok opname");
+  const [p] = await db().select<{ name: string; stock_base: number; base_unit: string }>(
+    "SELECT name, stock_base, base_unit FROM products WHERE id = ?",
+    [productId],
   );
+  if (!p) throw new Error("Produk tidak ditemukan");
+  const counted = Math.round(countedBase);
+  const diff = counted - p.stock_base;
+  if (diff === 0) return 0;
+  const at = nowLocal();
+  const cleanNote = note || "Penyesuaian stok";
+  await db().batch([
+    ...stockMoveStmts({ productId, qtyBase: diff, type: "adjust", at, refType: "adjust", note: cleanNote }),
+    auditLogStmt({
+      action: "stock_opname",
+      entityType: "product",
+      entityId: productId,
+      summary: `Opname ${p.name}: ${p.stock_base.toLocaleString("id-ID")} → ${counted.toLocaleString("id-ID")} ${p.base_unit} (${diff > 0 ? "+" : ""}${diff.toLocaleString("id-ID")}) · ${cleanNote}`,
+      detail: { productId, productName: p.name, before: p.stock_base, after: counted, diff, baseUnit: p.base_unit, note: cleanNote },
+      at,
+    }),
+  ]);
   return diff;
 }
 
 export async function stockCard(productId: number, limit = 200) {
   return db().select<StockMovement & { invoice_no: string | null }>(
-    `SELECT m.*, s.invoice_no FROM stock_movements m
+    `SELECT m.*, COALESCE(s.invoice_no, rt.return_no) AS invoice_no FROM stock_movements m
      LEFT JOIN sales s ON m.ref_type = 'sale' AND s.id = m.ref_id
+     LEFT JOIN sale_returns rt ON m.ref_type = 'return' AND rt.id = m.ref_id
      WHERE m.product_id = ? ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`,
     [productId, limit],
   );

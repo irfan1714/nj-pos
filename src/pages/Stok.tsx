@@ -294,6 +294,7 @@ const TYPE_LABEL: Record<StockMovement["type"], string> = {
   sale: "Penjualan",
   void: "Batal jual",
   adjust: "Penyesuaian",
+  return: "Retur jual",
 };
 
 function Kartu({ products, productId, setProductId }: { products: ProductWithUnits[]; productId: number | null; setProductId: (n: number | null) => void }) {

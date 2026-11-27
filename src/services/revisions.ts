@@ -1,10 +1,12 @@
 import { db, type Stmt } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
+import { auditLogStmt } from "./audit";
 import { customerPriceStmt, getCustomer, getCustomerPrices } from "./customers";
 import { resolvePrice } from "./pricing";
 import { getProduct } from "./products";
 import { checkoutTotals, getSale, type CheckoutInput } from "./sales";
+import { assertPermission, can } from "./session";
 import { getSettings } from "./settings";
 import { currentShift } from "./shifts";
 import { stockMoveStmts } from "./stock";
@@ -18,10 +20,11 @@ import type { CartLine, Customer, Fulfillment, PaymentMethod, SaleRevision } fro
  * Stok dikoreksi lewat baris ledger baru sebesar selisihnya. Selisih uang dicatat sebagai pembayaran
  * tambahan (sale_payments) atau pengembalian (sale_refunds) di shift yang sedang buka.
  *
- * Izin: setting `allow_sale_edit`. Nanti diganti cek role (Sprint 3) di `canEditSale`.
+ * Izin: role dengan izin `sale:edit` (owner) DAN setting `allow_sale_edit` aktif.
  */
 
 export async function canEditSale() {
+  if (!can("sale:edit")) return false;
   return (await getSettings()).allow_sale_edit === "1";
 }
 
@@ -38,10 +41,12 @@ export function receivedFor(doc: NonNullable<Awaited<ReturnType<typeof getSale>>
 
 /** Muat nota jadi isi keranjang supaya bisa diedit di layar kasir. Harga & modal lama dipertahankan. */
 export async function loadSaleForEdit(saleId: string) {
+  assertPermission("sale:edit", "Hanya pemilik toko yang diizinkan mengedit nota selesai");
   if (!(await canEditSale())) throw new Error("Edit transaksi tidak diizinkan (atur di Pengaturan)");
   const doc = await getSale(saleId);
   if (!doc) throw new Error("Transaksi tidak ditemukan");
   if (doc.sale.status !== "paid") throw new Error("Transaksi yang dibatalkan tidak bisa diedit");
+  if (doc.returns.length > 0) throw new Error("Transaksi yang sudah diretur tidak bisa diedit");
   const customer = doc.customer ?? null;
   const prices = await getCustomerPrices(customer?.id);
   const lines: CartLine[] = [];
@@ -87,6 +92,7 @@ export async function previewRevision(saleId: string, input: Pick<ReviseInput, "
 }
 
 export async function reviseSale(saleId: string, input: ReviseInput) {
+  assertPermission("sale:edit", "Hanya pemilik toko yang diizinkan mengedit nota selesai");
   if (!(await canEditSale())) throw new Error("Edit transaksi tidak diizinkan (atur di Pengaturan)");
   if (!input.reason.trim()) throw new Error("Alasan edit wajib diisi");
   if (input.lines.length === 0) throw new Error("Nota tidak boleh kosong. Kalau mau dibatalkan, pakai Batalkan.");
@@ -97,6 +103,7 @@ export async function reviseSale(saleId: string, input: ReviseInput) {
   if (!doc) throw new Error("Transaksi tidak ditemukan");
   const { sale } = doc;
   if (sale.status !== "paid") throw new Error("Transaksi yang dibatalkan tidak bisa diedit");
+  if (doc.returns.length > 0) throw new Error("Transaksi yang sudah diretur tidak bisa diedit");
 
   let customer: Customer | undefined;
   if (input.customerId) {
@@ -195,6 +202,16 @@ export async function reviseSale(saleId: string, input: ReviseInput) {
   if (customer && input.rememberPrices) {
     for (const p of priced) if (p.type === "manual") stmts.push(customerPriceStmt(customer.id, p.line.unit.id, p.price, at));
   }
+  stmts.push(
+    auditLogStmt({
+      action: "sale_edit",
+      entityType: "sale",
+      entityId: saleId,
+      summary: `Revisi ${sale.invoice_no} ke-${rev}: Rp${sale.total.toLocaleString("id-ID")} → Rp${total.toLocaleString("id-ID")} (${input.reason.trim()})`,
+      detail: { saleId, invoiceNo: sale.invoice_no, revision: rev, oldTotal: sale.total, newTotal: total, diff, reason: input.reason.trim() },
+      at,
+    }),
+  );
   await db().batch(stmts);
   return { diff, payNow, balance: Math.max(0, balance), refund: Math.max(0, -diff), revision: rev };
 }

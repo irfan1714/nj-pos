@@ -3,18 +3,19 @@
 Aplikasi kasir desktop offline untuk toko retail + grosir.
 Stack: **Tauri 2 + React 18 + TypeScript + Tailwind + SQLite**.
 
-## Fitur saat ini (Sprint 0 & Sprint 1)
+## Fitur saat ini (Sprint 0, Sprint 1 & Sprint 3)
 
 | Menu | Fitur |
 |---|---|
-| **Kasir** | Scan barcode / cari nama, katalog per kategori, pilih **pelanggan** (F3) → harga khusus pelanggan otomatis, **di toko / kirim** (F4), ubah harga manual (bisa langsung disimpan jadi harga khusus), qty desimal (0,5 kg), satuan bisa diganti per baris, diskon nota, tahan & lanjutkan transaksi, bayar tunai/QRIS/transfer, **tempo / DP / hutang**, cetak struk, faktur, surat jalan |
+| **Login & Role** | Login dengan username & kata sandi (`owner`, `kasir`, `gudang`), menu & aksi dibatasi per role (edit nota & ubah harga khusus/produk hanya `owner`), ganti sandi sendiri, nama kasir pada shift otomatis dari akun login |
+| **Kasir** | Scan barcode / cari nama, katalog per kategori, pilih **pelanggan** (F3) → harga khusus pelanggan otomatis, **di toko / kirim** (F4), ubah harga manual (dicatat di audit log; simpan jadi harga khusus hanya `owner`), qty desimal (0,5 kg), satuan bisa diganti per baris, diskon nota, tahan & lanjutkan transaksi, bayar tunai/QRIS/transfer, **tempo / DP / hutang**, cetak struk, faktur, surat jalan |
 | **Pelanggan** | Data toko langganan (alamat multi-baris), harga khusus per satuan jual, daftar nota belum lunas, terima pembayaran piutang (otomatis nota terlama dulu), batalkan pembayaran, cetak rekap tagihan & laporan piutang |
 | **Produk** | Banyak satuan jual per produk (100 g / kg / bal 5 kg, botol / dus isi 12) dengan konversi ke satuan dasar, barcode per satuan, harga umum, stok minimum, margin otomatis |
-| **Stok** | Barang masuk (modal rata-rata dihitung ulang), stok opname dengan selisih, kartu stok per produk, daftar "perlu belanja", nilai stok |
-| **Penjualan → Riwayat** | Satu tab dengan Kasir. Daftar transaksi per tanggal, cari no. nota / pelanggan / keterangan, filter belum lunas, detail + pratinjau struk / faktur / surat jalan, cetak ulang, batalkan transaksi, **edit nota yang sudah selesai** (versi lama tersimpan, stok & selisih uang dikoreksi otomatis) |
-| **Shift** | Buka shift (modal awal), kas masuk/keluar, tutup shift dengan hitung uang laci (blind count) dan selisih |
-| **Laporan** | Omzet, laba kotor, margin, grafik harian, produk terlaris, umum vs pelanggan, di toko vs kirim, uang masuk per metode, piutang per pelanggan, rentang tanggal bebas, **cetak A4** |
-| **Pengaturan** | Profil toko (alamat multi-baris), lebar struk 58/80 mm, kertas faktur A4/A5, rekening transfer, catatan faktur, awalan nomor nota, izinkan stok minus, backup database, cek konsistensi stok |
+| **Stok** | Barang masuk (modal rata-rata dihitung ulang), stok opname dengan selisih (tercatat di audit log), kartu stok per produk (termasuk retur jual), daftar "perlu belanja", nilai stok |
+| **Penjualan → Riwayat** | Satu tab dengan Kasir. Daftar transaksi & daftar **retur** per tanggal, cari no. nota / pelanggan / keterangan, filter belum lunas, detail + pratinjau struk / faktur / surat jalan, cetak ulang, batalkan transaksi di shift buka, **retur transaksi lama** (sebagian/penuh, stok kembali, potong piutang / kembalikan uang), **edit nota yang sudah selesai** (khusus `owner`) |
+| **Shift** | Buka shift (kasir otomatis dari akun login, modal awal), kas masuk/keluar, tutup shift dengan hitung uang laci (blind count), selisih, dan backup otomatis saat tutup shift |
+| **Laporan** | Omzet (sudah dipotong retur), laba kotor, margin, grafik harian, produk terlaris, umum vs pelanggan, di toko vs kirim, uang masuk per metode, piutang per pelanggan, rentang tanggal bebas, **cetak A4** |
+| **Pengaturan** | 4 tab (khusus `owner`): **Toko & dokumen**, **Backup & pemulihan** (jadwal backup otomatis, retensi, unduh, pulihkan dari daftar / file `.db`), **Pengguna & role**, dan **Audit log** |
 
 Shortcut kasir: **F1** pilih satuan · **F2** cari/scan · **F3** pilih pelanggan · **F4** keterangan nota · **F7** diskon nota · **F8** bayar · **F9** tahan · **F10** lanjutkan ditahan · **F12** di toko / kirim · **Enter** qty → satuan → harga → barang baru · **panah** pindah sel · **Del** hapus barang.
 
@@ -65,9 +66,9 @@ src-tauri/            shell desktop (Rust), cukup memasang plugin SQL
 
 ## Batasan yang sudah diketahui (untuk sprint berikutnya)
 
-- Belum ada login/role; nama kasir diisi saat buka shift (direncanakan di Sprint 3 `PB-18`).
 - Satu metode bayar per nota (pembayaran piutang berikutnya boleh metode lain); split payment direncanakan di Sprint 2 (`PB-10`).
 - Pesanan kirim langsung jadi nota; alur pesanan kirim (draft, konfirmasi, siap kirim, terkirim, lunas) direncanakan di Sprint 2 (`PB-15`).
-- Belum ada pembelian (supplier, PO, penerimaan barang, hutang supplier), batch/expired, dan repack (Sprint 2 `PB-11`–`PB-14`), serta retur & backup otomatis (Sprint 3 `PB-19`).
+- Belum ada pembelian (supplier, PO, penerimaan barang, hutang supplier), batch/expired, dan repack (Sprint 2 `PB-11`–`PB-14`).
+- Akun awal desktop: username `owner`, sandi `1234` (segera ubah di Pengaturan → Pengguna). Mode demo browser menyediakan `owner`, `kasir`, dan `gudang` (sandi `1234`).
 - Satu komputer. Untuk beberapa kasir sekaligus perlu satu PC jadi server atau pindah ke PostgreSQL; cukup ganti `driver.ts`.
 - Cetak lewat dialog print OS: struk ke printer thermal 58/80 mm, faktur/surat jalan/laporan ke printer A4/A5. Cetak langsung ESC/POS tanpa dialog bisa ditambah lewat perintah Rust.

@@ -1,7 +1,9 @@
 import { db, type Stmt } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
+import { auditLogStmt } from "./audit";
 import { SALE_BALANCE_SQL } from "./customers";
+import { assertPermission } from "./session";
 import { currentShift } from "./shifts";
 import type { PaymentMethod, SalePayment } from "./types";
 
@@ -65,6 +67,7 @@ export interface PayInput {
  * Mengembalikan pembagian per nota.
  */
 export async function payReceivable(input: PayInput) {
+  assertPermission("receivable:pay", "Role Anda tidak diizinkan menerima pembayaran piutang");
   const amount = Math.round(input.amount);
   if (!(amount > 0)) throw new Error("Nominal pembayaran harus lebih dari 0");
   const shift = await currentShift();
@@ -105,6 +108,7 @@ export async function customerPayments(customerId: number, limit = 100) {
 
 /** Batalkan pembayaran yang salah input. Sama seperti void nota: hanya di shift yang masih buka. */
 export async function voidPayment(id: string, reason: string) {
+  assertPermission("receivable:void", "Role Anda tidak diizinkan membatalkan pembayaran");
   if (!reason.trim()) throw new Error("Alasan pembatalan wajib diisi");
   const [p] = await db().select<SalePayment>("SELECT * FROM sale_payments WHERE id = ?", [id]);
   if (!p) throw new Error("Pembayaran tidak ditemukan");
@@ -112,9 +116,19 @@ export async function voidPayment(id: string, reason: string) {
   const shift = await currentShift();
   if (p.shift_id && (!shift || shift.id !== p.shift_id))
     throw new Error("Hanya pembayaran di shift yang sedang buka yang bisa dibatalkan");
-  await db().execute("UPDATE sale_payments SET status = 'void', void_reason = ?, voided_at = ? WHERE id = ? AND status = 'ok'", [
-    reason.trim(),
-    nowLocal(),
-    id,
+  const at = nowLocal();
+  await db().batch([
+    {
+      sql: "UPDATE sale_payments SET status = 'void', void_reason = ?, voided_at = ? WHERE id = ? AND status = 'ok'",
+      params: [reason.trim(), at, id],
+    },
+    auditLogStmt({
+      action: "payment_void",
+      entityType: "sale_payment",
+      entityId: id,
+      summary: `Batalkan pembayaran piutang Rp${p.amount.toLocaleString("id-ID")} (${reason.trim()})`,
+      detail: { paymentId: id, saleId: p.sale_id, amount: p.amount, method: p.method, reason: reason.trim() },
+      at,
+    }),
   ]);
 }

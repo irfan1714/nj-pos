@@ -113,6 +113,7 @@ export interface SaleItem {
 export interface Shift {
   id: string;
   cashier: string;
+  user_id?: number | null;
   status: "open" | "closed";
   opened_at: string;
   opening_cash: number;
@@ -126,7 +127,7 @@ export interface StockMovement {
   id: string;
   product_id: number;
   created_at: string;
-  type: "initial" | "in" | "sale" | "void" | "adjust";
+  type: "initial" | "in" | "sale" | "void" | "adjust" | "return";
   qty_base: number;
   unit_cost: number | null;
   balance_after: number;
@@ -180,4 +181,91 @@ export interface SaleRevision {
   cashier: string | null;
   reason: string;
   before_json: string;
+}
+
+export type Role = "owner" | "kasir" | "gudang";
+
+export interface User {
+  id: number;
+  username: string;
+  name: string;
+  role: Role;
+  active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AuditAction =
+  | "user_login"
+  | "user_logout"
+  | "user_save"
+  | "sale_void"
+  | "sale_edit"
+  | "sale_return"
+  | "sale_manual_price"
+  | "payment_void"
+  | "product_price_change"
+  | "customer_price_change"
+  | "stock_opname"
+  | "shift_open"
+  | "shift_close"
+  | "settings_update"
+  | "backup_manual"
+  | "backup_auto"
+  | "backup_restore";
+
+export interface AuditLog {
+  id: string;
+  created_at: string;
+  user_id: number | null;
+  username: string | null;
+  user_name: string | null;
+  user_role: string | null;
+  action: AuditAction | string;
+  entity_type: string | null;
+  entity_id: string | null;
+  summary: string;
+  detail_json: string | null;
+}
+
+export interface SaleReturn {
+  id: string;
+  return_no: string;
+  sale_id: string;
+  customer_id: number | null;
+  shift_id: string | null;
+  user_id: number | null;
+  cashier: string | null;
+  created_at: string;
+  reason: string;
+  total: number;
+  cost_total: number;
+  credit_applied: number;
+  refund_amount: number;
+  refund_method: PaymentMethod | null;
+  note: string | null;
+}
+
+export interface SaleReturnItem {
+  id: string;
+  return_id: string;
+  sale_item_id: string;
+  product_id: number;
+  product_name: string;
+  unit_name: string;
+  qty: number;
+  factor: number;
+  qty_base: number;
+  unit_price: number;
+  line_total: number;
+  cost_total: number;
+}
+
+export interface BackupEntry {
+  id: string;
+  name: string;
+  created_at: string;
+  size: number;
+  kind: "manual" | "auto";
+  path?: string;
 }

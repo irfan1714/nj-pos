@@ -154,9 +154,10 @@ export default function Laporan() {
               <Split title="Pembeli umum vs pelanggan" rows={r.byChannel.map((c) => ({ label: c.channel === "grosir" ? "Pelanggan" : "Umum", n: c.n, v: c.omzet, tone: c.channel === "grosir" ? "bg-kunyit-500" : "bg-pandan-600" }))} />
               <Split title="Di toko vs kirim" rows={r.byFulfillment.map((c) => ({ label: c.fulfillment === "kirim" ? "Kirim" : "Di toko", n: c.n, v: c.omzet, tone: "bg-ink-soft" }))} />
               <Split title="Uang masuk per metode" rows={r.byMethod.map((m) => ({ label: m.payment_method === "tunai" ? "Tunai" : m.payment_method === "qris" ? "QRIS" : "Transfer", n: m.n, v: m.omzet, tone: "bg-ink-soft" }))} />
-              {(t.discount > 0 || t.voids > 0 || t.credit > 0) && (
+              {(t.discount > 0 || t.voids > 0 || t.credit > 0 || t.returnsCount > 0) && (
                 <div className="panel px-4 py-3 text-ink-soft">
                   {t.credit > 0 && <div>Omzet belum dibayar (tempo) {rupiah(t.credit)}</div>}
+                  {t.returnsCount > 0 && <div>Retur {t.returnsCount} kali · total {rupiah(t.returnsTotal)} (sudah mengurangi omzet)</div>}
                   Diskon nota {rupiah(t.discount)} · {t.voids} transaksi dibatalkan
                 </div>
               )}

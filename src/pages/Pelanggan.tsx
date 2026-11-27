@@ -7,6 +7,7 @@ import { printReceivables, printStatement } from "../components/ReportPrint";
 import { getCustomer, getCustomerPrices, listCustomers, saveCustomer, saveCustomerPrices, type CustomerInput, type CustomerRow } from "../services/customers";
 import { customerPayments, openInvoices, payReceivable, voidPayment, type OpenInvoice } from "../services/receivables";
 import { listProducts } from "../services/products";
+import { can } from "../services/session";
 import type { Customer, PaymentMethod, ProductWithUnits, SalePayment } from "../services/types";
 import { rupiah } from "../lib/format";
 import { fmtDateTime, todayLocal } from "../lib/time";
@@ -408,6 +409,8 @@ function ReceivableTab({ customerId, onChanged }: { customerId: number; onChange
 }
 
 function PriceTab({ customerId, onChanged }: { customerId: number; onChanged: () => Promise<void> }) {
+  const { user } = useApp();
+  const canEditPrice = can("price:edit", user);
   const toast = useToast();
   const [products, setProducts] = useState<ProductWithUnits[]>([]);
   const [saved, setSaved] = useState<Map<number, number>>(new Map());
@@ -460,11 +463,17 @@ function PriceTab({ customerId, onChanged }: { customerId: number; onChanged: ()
         <label className="flex items-center gap-2 text-ink-soft">
           <input type="checkbox" checked={onlySet} onChange={(e) => setOnlySet(e.target.checked)} /> Hanya yang ada harga khusus
         </label>
-        <button className="btn-primary ml-auto" disabled={busy || changed.length === 0} onClick={save}>
-          Simpan {changed.length ? `(${changed.length} perubahan)` : ""}
-        </button>
+        {canEditPrice && (
+          <button className="btn-primary ml-auto" disabled={busy || changed.length === 0} onClick={save}>
+            Simpan {changed.length ? `(${changed.length} perubahan)` : ""}
+          </button>
+        )}
       </div>
-      <p className="mb-2 text-sm text-ink-soft">Kosongkan kolom harga khusus untuk kembali ke harga umum. Harga juga bisa disimpan langsung dari kasir saat harga diubah manual.</p>
+      <p className="mb-2 text-sm text-ink-soft">
+        {canEditPrice
+          ? "Kosongkan kolom harga khusus untuk kembali ke harga umum. Harga juga bisa disimpan langsung dari kasir saat harga diubah manual."
+          : "Mode lihat saja — hanya pemilik toko yang dapat mengubah harga khusus pelanggan."}
+      </p>
       <div className="max-h-[48vh] overflow-y-auto rounded-xl ring-1 ring-line">
         <table className="w-full">
           <thead className="sticky top-0 bg-page">
@@ -489,6 +498,7 @@ function PriceTab({ customerId, onChanged }: { customerId: number; onChanged: ()
                   <td className="td py-1.5">
                     <MoneyInput
                       value={v ?? 0}
+                      disabled={!canEditPrice}
                       placeholder="harga umum"
                       className="py-1"
                       onChange={(n) => setDraft((d) => new Map(d).set(u.id, n > 0 ? n : null))}

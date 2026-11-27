@@ -83,6 +83,7 @@ export function MoneyInput({
   value,
   onChange,
   autoFocus,
+  disabled,
   className = "",
   placeholder = "0",
   id,
@@ -91,6 +92,7 @@ export function MoneyInput({
   value: number;
   onChange: (n: number) => void;
   autoFocus?: boolean;
+  disabled?: boolean;
   className?: string;
   placeholder?: string;
   id?: string;
@@ -108,7 +110,8 @@ export function MoneyInput({
         id={id}
         inputMode="numeric"
         autoFocus={autoFocus}
-        className={`input num pl-9 ${className}`}
+        disabled={disabled}
+        className={`input num pl-9 disabled:bg-page disabled:text-ink-soft ${className}`}
         placeholder={placeholder}
         value={value ? value.toLocaleString("id-ID") : ""}
         onChange={(e) => onChange(parseRupiah(e.target.value))}

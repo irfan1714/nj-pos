@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Search, Trash2 } from "lucide-react";
+import { useApp } from "../components/app-state";
 import { Empty, Modal, MoneyInput, PageHeader, errText, useToast } from "../components/ui";
 import { describeStock, listCategories, listProducts, saveProduct, type ProductInput, type UnitInput } from "../services/products";
+import { can } from "../services/session";
 import type { Category, ProductWithUnits } from "../services/types";
 import { parseQty, rupiah } from "../lib/format";
 
@@ -129,7 +131,9 @@ function ProductForm({
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
+  const { user } = useApp();
   const toast = useToast();
+  const canEditExistingPrice = !product || can("price:edit", user);
   const [f, setF] = useState<ProductInput>(() =>
     product
       ? {
@@ -229,7 +233,10 @@ function ProductForm({
       </div>
 
       <h3 className="mt-6 font-bold">Satuan jual & harga</h3>
-      <p className="text-ink-soft">Harga umum dipakai untuk pembeli biasa. Pelanggan langganan bisa punya harga khusus sendiri (menu Pelanggan).</p>
+      <p className="text-ink-soft">
+        Harga umum dipakai untuk pembeli biasa. Pelanggan langganan bisa punya harga khusus sendiri (menu Pelanggan).
+        {!canEditExistingPrice && <span className="ml-1 font-semibold text-kunyit-700">Hanya pemilik toko yang dapat mengubah harga jual produk.</span>}
+      </p>
       <div className="mt-3 overflow-x-auto rounded-xl ring-1 ring-line">
         <table className="w-full min-w-[640px]">
           <thead className="bg-page">
@@ -253,7 +260,7 @@ function ProductForm({
                   <td className="td"><input className="input num py-1.5" inputMode="numeric" value={u.factor || ""} onChange={(e) => setUnit(i, { factor: parseInt(e.target.value.replace(/\D/g, "") || "0", 10) })} /></td>
                   <td className="td"><input className="input num py-1.5" value={u.barcode} onChange={(e) => setUnit(i, { barcode: e.target.value })} /></td>
                   <td className="td">
-                    <MoneyInput value={u.price_retail} onChange={(n) => setUnit(i, { price_retail: n })} className="py-1.5" />
+                    <MoneyInput value={u.price_retail} disabled={!!u.id && !canEditExistingPrice} onChange={(n) => setUnit(i, { price_retail: n })} className="py-1.5" />
                     {margin !== null && <div className={`mt-1 text-xs ${margin < 0 ? "text-cabai-500" : "text-ink-mute"}`}>Margin {margin.toFixed(0)}%</div>}
                   </td>
                   <td className="td">

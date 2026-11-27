@@ -1,15 +1,18 @@
 import { db, type Stmt } from "../db/driver";
 import { nowLocal } from "../lib/time";
+import { auditLogStmt } from "./audit";
 import type { PriceMap } from "./pricing";
+import { assertPermission } from "./session";
 import type { Customer } from "./types";
 
 /**
  * Sisa piutang per nota (dipakai ulang di beberapa query). Minus = lebih bayar.
- * Pengembalian uang (refund) menambah sisa karena uangnya keluar lagi.
+ * Pengembalian uang (refund) menambah sisa karena uangnya keluar lagi; retur barang mengurangi tagihan.
  */
 export const SALE_BALANCE_SQL = `(s.total - (s.paid - s.change_amount)
   - COALESCE((SELECT SUM(p.amount) FROM sale_payments p WHERE p.sale_id = s.id AND p.status = 'ok'), 0)
-  + COALESCE((SELECT SUM(r.amount) FROM sale_refunds r WHERE r.sale_id = s.id), 0))`;
+  + COALESCE((SELECT SUM(r.amount) FROM sale_refunds r WHERE r.sale_id = s.id), 0)
+  - COALESCE((SELECT SUM(rt.total) FROM sale_returns rt WHERE rt.sale_id = s.id), 0))`;
 
 export type CustomerRow = Customer & { outstanding: number; price_count: number };
 
@@ -47,6 +50,7 @@ export interface CustomerInput {
 }
 
 export async function saveCustomer(c: CustomerInput): Promise<number> {
+  assertPermission("customer:manage", "Role Anda tidak diizinkan mengubah data pelanggan");
   const name = c.name.trim();
   if (!name) throw new Error("Nama pelanggan wajib diisi");
   const [dup] = await db().select<{ id: number }>(
@@ -96,6 +100,25 @@ export function customerPriceStmt(customerId: number, unitId: number, price: num
 
 export async function saveCustomerPrices(customerId: number, entries: { unitId: number; price: number | null }[]) {
   if (entries.length === 0) return;
+  assertPermission("price:edit", "Hanya pemilik toko yang dapat mengubah harga khusus pelanggan");
+  const customer = await getCustomer(customerId);
+  const oldPrices = await getCustomerPrices(customerId);
   const at = nowLocal();
-  await db().batch(entries.map((e) => customerPriceStmt(customerId, e.unitId, e.price, at)));
+  const changes = entries
+    .filter((e) => (oldPrices.get(e.unitId) ?? null) !== e.price)
+    .map((e) => ({ unitId: e.unitId, from: oldPrices.get(e.unitId) ?? null, to: e.price }));
+  const stmts: Stmt[] = entries.map((e) => customerPriceStmt(customerId, e.unitId, e.price, at));
+  if (changes.length > 0) {
+    stmts.push(
+      auditLogStmt({
+        action: "customer_price_change",
+        entityType: "customer",
+        entityId: customerId,
+        summary: `Ubah ${changes.length} harga khusus pelanggan ${customer?.name ?? `#${customerId}`}`,
+        detail: { customerId, customerName: customer?.name ?? null, changes },
+        at,
+      }),
+    );
+  }
+  await db().batch(stmts);
 }

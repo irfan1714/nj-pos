@@ -5,6 +5,7 @@ import { saveProduct, listProducts, type ProductInput } from "../services/produc
 import { priceCart } from "../services/pricing";
 import { stockMoveStmts } from "../services/stock";
 import { getCustomerPrices, saveCustomer, saveCustomerPrices } from "../services/customers";
+import { ensureDefaultUsers } from "../services/auth";
 import type { CartLine, PaymentMethod } from "../services/types";
 
 /** `khusus` = contoh harga khusus untuk pelanggan grosir demo (0 = tidak ada). */
@@ -167,6 +168,7 @@ export async function isEmpty() {
 }
 
 export async function seedDemo(withHistory: boolean) {
+  await ensureDefaultUsers({ demoAccounts: true });
   await seedProducts(withHistory ? 3 : 1);
   await seedCustomers();
   if (withHistory) {

@@ -1,12 +1,14 @@
 import { db, type Stmt } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
+import { auditLogStmt } from "./audit";
 import { customerPriceStmt, getCustomer, getCustomerPrices, SALE_BALANCE_SQL } from "./customers";
 import { NO_PRICES, priceCart, type PriceMap } from "./pricing";
+import { assertPermission } from "./session";
 import { getSettings } from "./settings";
 import { currentShift } from "./shifts";
 import { stockMoveStmts } from "./stock";
-import type { CartLine, Customer, Fulfillment, PaymentMethod, Sale, SaleItem, SalePayment, SaleRefund } from "./types";
+import type { CartLine, Customer, Fulfillment, PaymentMethod, Sale, SaleItem, SalePayment, SaleRefund, SaleReturn } from "./types";
 
 export interface CheckoutInput {
   lines: CartLine[];
@@ -54,6 +56,7 @@ export function checkoutTotals(input: Pick<CheckoutInput, "lines" | "discount"> 
  * atomik, jadi tidak mungkin ada nota tersimpan tapi stok tidak terpotong (atau sebaliknya).
  */
 export async function checkout(input: CheckoutInput): Promise<string> {
+  assertPermission("sale:create", "Role Anda tidak diizinkan membuat transaksi penjualan");
   if (input.lines.length === 0) throw new Error("Keranjang masih kosong");
   for (const l of input.lines) {
     if (!(l.qty > 0)) throw new Error(`Qty ${l.product.name} harus lebih dari 0`);
@@ -119,8 +122,48 @@ export async function checkout(input: CheckoutInput): Promise<string> {
         shift.cashier, at, subtotal, discount, total, input.paymentMethod, paidFinal, change, costTotal, input.note?.trim() || null],
     },
   ];
-  if (customer && input.rememberPrices) {
-    for (const p of priced) if (p.type === "manual") stmts.push(customerPriceStmt(customer.id, p.line.unit.id, p.price, at));
+  const manualLines = priced.filter((p) => p.type === "manual");
+  if (customer && input.rememberPrices && manualLines.length > 0) {
+    assertPermission("price:edit", "Hanya pemilik toko yang dapat menyimpan harga khusus pelanggan");
+    for (const p of manualLines) stmts.push(customerPriceStmt(customer.id, p.line.unit.id, p.price, at));
+    stmts.push(
+      auditLogStmt({
+        action: "customer_price_change",
+        entityType: "customer",
+        entityId: customer.id,
+        summary: `Simpan ${manualLines.length} harga khusus pelanggan ${customer.name} dari nota ${invoiceNo}`,
+        detail: {
+          customerId: customer.id,
+          invoiceNo,
+          items: manualLines.map((p) => ({ product: p.line.product.name, unit: p.line.unit.name, price: p.price })),
+        },
+        at,
+      }),
+    );
+  }
+  if (manualLines.length > 0) {
+    stmts.push(
+      auditLogStmt({
+        action: "sale_manual_price",
+        entityType: "sale",
+        entityId: saleId,
+        summary: `Ubah harga manual di nota ${invoiceNo}: ${manualLines
+          .map((p) => `${p.line.product.name} (${p.line.unit.name}) → Rp${p.price.toLocaleString("id-ID")}`)
+          .join(", ")}`,
+        detail: {
+          saleId,
+          invoiceNo,
+          items: manualLines.map((p) => ({
+            product: p.line.product.name,
+            unit: p.line.unit.name,
+            defaultPrice: p.line.unit.price_retail,
+            manualPrice: p.price,
+            qty: p.line.qty,
+          })),
+        },
+        at,
+      }),
+    );
   }
   for (const p of priced) {
     stmts.push({
@@ -140,16 +183,22 @@ export async function checkout(input: CheckoutInput): Promise<string> {
   return saleId;
 }
 
-export type SaleWithBalance = Sale & { balance: number };
+export type SaleWithBalance = Sale & { balance: number; returned_total?: number };
 
 export async function getSale(id: string) {
-  const [sale] = await db().select<SaleWithBalance>(`SELECT s.*, ${SALE_BALANCE_SQL} AS balance FROM sales s WHERE s.id = ?`, [id]);
+  const [sale] = await db().select<SaleWithBalance>(
+    `SELECT s.*, ${SALE_BALANCE_SQL} AS balance,
+            COALESCE((SELECT SUM(rt.total) FROM sale_returns rt WHERE rt.sale_id = s.id), 0) AS returned_total
+     FROM sales s WHERE s.id = ?`,
+    [id],
+  );
   if (!sale) return undefined;
   const items = await db().select<SaleItem>("SELECT * FROM sale_items WHERE sale_id = ? ORDER BY rowid", [id]);
   const payments = await db().select<SalePayment>("SELECT * FROM sale_payments WHERE sale_id = ? ORDER BY created_at", [id]);
   const refunds = await db().select<SaleRefund>("SELECT * FROM sale_refunds WHERE sale_id = ? ORDER BY created_at", [id]);
+  const returns = await db().select<SaleReturn>("SELECT * FROM sale_returns WHERE sale_id = ? ORDER BY created_at DESC", [id]);
   const customer = sale.customer_id ? await getCustomer(sale.customer_id) : undefined;
-  return { sale, items, payments, refunds, customer };
+  return { sale, items, payments, refunds, returns, customer };
 }
 
 export type SaleDoc = NonNullable<Awaited<ReturnType<typeof getSale>>>;
@@ -168,7 +217,9 @@ export async function listSales(opts: { from: string; to: string; search?: strin
     params.push(q, q, q);
   }
   return db().select<SaleWithBalance & { item_count: number }>(
-    `SELECT s.*, ${SALE_BALANCE_SQL} AS balance, (SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = s.id) AS item_count
+    `SELECT s.*, ${SALE_BALANCE_SQL} AS balance,
+            COALESCE((SELECT SUM(rt.total) FROM sale_returns rt WHERE rt.sale_id = s.id), 0) AS returned_total,
+            (SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = s.id) AS item_count
      FROM sales s WHERE ${where.join(" AND ")} ORDER BY s.created_at DESC LIMIT 500`,
     params,
   );
@@ -176,10 +227,11 @@ export async function listSales(opts: { from: string; to: string; search?: strin
 
 /**
  * Batalkan transaksi (void). Stok dikembalikan lewat baris ledger baru, nota tidak dihapus.
- * MVP: hanya transaksi di shift yang masih terbuka (uangnya masih di laci).
- * Pembatalan transaksi lama = fitur Retur di Sprint 3.
+ * Hanya transaksi di shift yang masih terbuka (uangnya masih di laci).
+ * Pengembalian barang dari transaksi lama menggunakan fitur Retur (`services/returns.ts`).
  */
 export async function voidSale(id: string, reason: string) {
+  assertPermission("sale:void", "Role Anda tidak diizinkan membatalkan transaksi");
   if (!reason.trim()) throw new Error("Alasan pembatalan wajib diisi");
   const data = await getSale(id);
   if (!data) throw new Error("Transaksi tidak ditemukan");
@@ -189,6 +241,7 @@ export async function voidSale(id: string, reason: string) {
     throw new Error("Hanya transaksi di shift yang sedang buka yang bisa dibatalkan");
   if (data.payments.some((p) => p.status === "ok"))
     throw new Error("Nota ini sudah ada pembayaran piutang. Batalkan pembayarannya dulu.");
+  if (data.returns.length) throw new Error("Nota ini sudah ada retur, tidak bisa dibatalkan.");
   if (data.refunds.length) throw new Error("Nota ini sudah ada pengembalian uang dari revisi, tidak bisa dibatalkan.");
 
   const at = nowLocal();
@@ -217,5 +270,15 @@ export async function voidSale(id: string, reason: string) {
       }),
     );
   }
+  stmts.push(
+    auditLogStmt({
+      action: "sale_void",
+      entityType: "sale",
+      entityId: id,
+      summary: `Batalkan nota ${data.sale.invoice_no} senilai Rp${data.sale.total.toLocaleString("id-ID")} (${reason.trim()})`,
+      detail: { saleId: id, invoiceNo: data.sale.invoice_no, total: data.sale.total, reason: reason.trim() },
+      at,
+    }),
+  );
   await db().batch(stmts);
 }

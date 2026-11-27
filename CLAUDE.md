@@ -45,17 +45,17 @@ Mengacu pada board Scrum Notion (**NJ POS - Kelompok 10, Kelas A**):
   - `PB-11` & `PB-12`: Supplier, purchase order, penerimaan barang, dan hutang supplier.
   - `PB-13` & `PB-14`: Batch + tanggal kedaluwarsa, repack (pecah karung jadi eceran).
   - `PB-15`: Alur pesanan grosir kirim (draft, konfirmasi, siap kirim, terkirim, lunas).
-- [ ] **Sprint 3 — Hardening** (`Product Backlog`):
-  - `PB-18`: Login + role (owner, kasir, gudang) termasuk izin edit nota, dan audit log.
-  - `PB-19`: Retur dan backup otomatis.
+- [x] **Sprint 3 — Hardening** (`Review` di Notion):
+  - `PB-18`: Login + role (`owner`, `kasir`, `gudang`) termasuk pembatasan menu & aksi (izin edit nota khusus `owner`, ubah harga khusus/produk khusus `owner`), nama kasir shift otomatis dari akun login, dan audit log aksi sensitif (`audit_logs`).
+  - `PB-19`: Retur transaksi lama (`sale_returns` & `sale_return_items`, tambah stok kembali ke ledger dengan `type = 'return'`, koreksi piutang / refund uang), backup otomatis terjadwal + saat tutup shift, daftar backup + pemulihan (restore) database.
 
 ## Batasan MVP yang sudah diketahui
 
-- Belum ada login/role (nama kasir diisi saat buka shift).
 - Satu metode bayar per nota (pembayaran piutang berikutnya boleh metode lain). Split payment direncanakan di Sprint 2 (`PB-10`).
 - Pesanan kirim langsung jadi nota (belum ada status draft / siap kirim / terkirim, itu Sprint 2 `PB-15`).
 - Harga "grosir" di kode/DB (`channel = 'grosir'`, `price_type = 'grosir'`) artinya pelanggan terdaftar / harga khusus pelanggan.
-- Void hanya untuk transaksi di shift yang sedang buka (retur untuk transaksi lama ada di Sprint 3 `PB-19`). Nota lama bisa diedit (revisi) kalau `allow_sale_edit` aktif; nanti dibatasi role di Sprint 3 (`PB-18`).
+- Void hanya untuk transaksi di shift yang sedang buka; pengembalian barang dari transaksi lama menggunakan fitur Retur (`services/returns.ts`). Edit / revisi nota selesai khusus role `owner` selama `allow_sale_edit` aktif.
+- Akun awal hasil migrasi adalah `owner` dengan kata sandi `1234` (di mode demo browser juga dibuatkan `kasir` dan `gudang` dengan sandi `1234`).
 - Transaksi "tahan" disimpan di tabel `held_carts` (bukan transaksi: tidak memotong stok, boleh dihapus) dan tampil di Riwayat dengan status Ditahan.
 - Satu komputer. Kalau perlu multi-kasir, ganti `driver.ts` ke server/PostgreSQL.
 

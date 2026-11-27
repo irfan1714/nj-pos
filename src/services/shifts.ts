@@ -1,6 +1,10 @@
 import { db } from "../db/driver";
 import { newId } from "../lib/id";
 import { nowLocal } from "../lib/time";
+import { auditLogStmt } from "./audit";
+import { runAutoBackup } from "./backup";
+import { assertPermission, currentUser } from "./session";
+import { getSettings } from "./settings";
 import type { Shift } from "./types";
 
 export async function currentShift() {
@@ -8,18 +12,37 @@ export async function currentShift() {
   return s;
 }
 
+/**
+ * Buka shift baru. Jika pengguna sedang login, nama kasir otomatis diambil dari akun yang login.
+ */
 export async function openShift(cashier: string, openingCash: number) {
-  if (!cashier.trim()) throw new Error("Nama kasir wajib diisi");
+  assertPermission("shift:manage", "Role Anda tidak diizinkan membuka shift");
+  const actor = currentUser();
+  const effectiveCashier = actor ? actor.name : cashier.trim();
+  if (!effectiveCashier) throw new Error("Nama kasir wajib diisi");
   if (await currentShift()) throw new Error("Masih ada shift yang terbuka");
   const id = newId();
-  await db().execute(
-    "INSERT INTO cash_shifts(id, cashier, status, opened_at, opening_cash) VALUES (?, ?, 'open', ?, ?)",
-    [id, cashier.trim(), nowLocal(), Math.max(0, Math.round(openingCash))],
-  );
+  const at = nowLocal();
+  const opening = Math.max(0, Math.round(openingCash));
+  await db().batch([
+    {
+      sql: "INSERT INTO cash_shifts(id, cashier, user_id, status, opened_at, opening_cash) VALUES (?, ?, ?, 'open', ?, ?)",
+      params: [id, effectiveCashier, actor?.id ?? null, at, opening],
+    },
+    auditLogStmt({
+      action: "shift_open",
+      entityType: "shift",
+      entityId: id,
+      summary: `Buka shift oleh ${effectiveCashier} dengan modal awal Rp${opening.toLocaleString("id-ID")}`,
+      detail: { cashier: effectiveCashier, openingCash: opening },
+      at,
+    }),
+  ]);
   return id;
 }
 
 export async function addCashMovement(shiftId: string, type: "in" | "out", amount: number, note: string) {
+  assertPermission("shift:manage", "Role Anda tidak diizinkan mencatat kas");
   if (amount <= 0) throw new Error("Nominal harus lebih dari 0");
   if (!note.trim()) throw new Error("Keterangan wajib diisi");
   await db().execute(
@@ -115,13 +138,36 @@ export async function shiftSummary(shiftId: string): Promise<ShiftSummary> {
 }
 
 export async function closeShift(shiftId: string, countedCash: number, note: string) {
+  assertPermission("shift:manage", "Role Anda tidak diizinkan menutup shift");
   const sum = await shiftSummary(shiftId);
   if (sum.shift.status !== "open") throw new Error("Shift sudah ditutup");
-  await db().execute(
-    "UPDATE cash_shifts SET status = 'closed', closed_at = ?, expected_cash = ?, counted_cash = ?, note = ? WHERE id = ?",
-    [nowLocal(), sum.expectedCash, Math.round(countedCash), note.trim() || null, shiftId],
-  );
-  return { ...sum, counted: Math.round(countedCash), diff: Math.round(countedCash) - sum.expectedCash };
+  const counted = Math.round(countedCash);
+  const diff = counted - sum.expectedCash;
+  const at = nowLocal();
+  await db().batch([
+    {
+      sql: "UPDATE cash_shifts SET status = 'closed', closed_at = ?, expected_cash = ?, counted_cash = ?, note = ? WHERE id = ?",
+      params: [at, sum.expectedCash, counted, note.trim() || null, shiftId],
+    },
+    auditLogStmt({
+      action: "shift_close",
+      entityType: "shift",
+      entityId: shiftId,
+      summary: `Tutup shift ${sum.shift.cashier} · seharusnya Rp${sum.expectedCash.toLocaleString("id-ID")}, dihitung Rp${counted.toLocaleString("id-ID")} (selisih ${diff === 0 ? "pas" : `${diff > 0 ? "+" : "-"}Rp${Math.abs(diff).toLocaleString("id-ID")}`})`,
+      detail: { cashier: sum.shift.cashier, expectedCash: sum.expectedCash, countedCash: counted, diff, note: note.trim() || null },
+      at,
+    }),
+  ]);
+  // Backup otomatis saat tutup shift (best-effort agar tidak menggagalkan tutup shift).
+  try {
+    const s = await getSettings();
+    if (s.auto_backup_enabled === "1" && s.auto_backup_on_shift_close === "1") {
+      await runAutoBackup({ reason: "tutup shift" });
+    }
+  } catch {
+    // Abaikan kegagalan backup otomatis di sini; status backup terlihat di Pengaturan.
+  }
+  return { ...sum, counted, diff };
 }
 
 export async function listShifts(limit = 30) {
