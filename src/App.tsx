@@ -62,7 +62,7 @@ export default function App() {
   const canShift = canAccessPage(user.role, "shift");
 
   return (
-    <div className="flex h-full">
+    <div className="app-shell flex h-full">
       <nav className="flex w-[84px] shrink-0 flex-col items-center gap-1 bg-ink py-4 text-white/70" aria-label="Menu utama">
         <div
           className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-pandan-600 text-base font-extrabold tracking-tight text-white"

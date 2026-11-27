@@ -52,8 +52,8 @@
   * { transition: none !important; animation: none !important; }
 }
 
-/* Layar sempit (mis. membuka demo di HP): aplikasi tetap lebar desktop, digulir di dalam #root. */
+/* Layar sempit (mis. membuka demo di HP): aplikasi utama tetap lebar desktop, digulir di dalam #root. */
 @media screen and (max-width: 1100px) {
   #root { overflow-x: auto; }
-  #root > div { min-width: 1100px; }
+  #root > div.app-shell { min-width: 1100px; }
 }
