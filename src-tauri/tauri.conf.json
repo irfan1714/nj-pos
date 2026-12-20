@@ -45,7 +45,7 @@
     "updater": {
       "pubkey": "",
       "endpoints": [
-        "https://github.com/irfan1714/noval-pos/releases/latest/download/latest.json"
+        "https://github.com/irfan1714/nj-pos/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

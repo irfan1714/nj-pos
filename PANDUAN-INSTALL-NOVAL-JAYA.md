@@ -12,7 +12,7 @@ Panduan ringkas untuk memasang **Noval POS** di komputer kasir Toko Noval Jaya d
 - Bekerja **100% offline** (internet hanya dibutuhkan jika ingin mengecek pembaruan versi baru).
 
 ### Langkah Install
-1. Unduh file installer **`Noval POS_x.y.z_x64-setup.exe`** dari halaman rilis GitHub (`https://github.com/irfan1714/noval-pos/releases/latest`) atau salin lewat flashdisk.
+1. Unduh file installer **`Noval POS_x.y.z_x64-setup.exe`** dari halaman rilis GitHub (`https://github.com/irfan1714/nj-pos/releases/latest`) atau salin lewat flashdisk.
 2. **Klik 2x** file `.exe` tersebut.
    - Jika Windows menampilkan layar biru **"Windows protected your PC"**:
      1. Klik **More info** (*Info selengkapnya*).
