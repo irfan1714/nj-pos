@@ -172,8 +172,25 @@ fn restore_db_bytes(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<(), String>
 pub fn run() {
     // Skema database dibuat & dimigrasi dari sisi aplikasi (src/db/migrations.ts),
     // jadi plugin SQL cukup dipasang tanpa migrasi Rust.
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().build())
+        .plugin(tauri_plugin_process::init());
+
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                // Jika kasir klik shortcut 2x, fokuskan jendela yang sudah terbuka alih-alih membuka 2 aplikasi.
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }))
+            .plugin(tauri_plugin_updater::Builder::new().build());
+    }
+
+    builder
         .invoke_handler(tauri::generate_handler![
             ensure_backup_dir,
             list_backup_files,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Plus, RotateCcw, Search, Shield, Trash2, Upload } from "lucide-react";
+import { Download, Plus, RefreshCw, RotateCcw, Search, Shield, Trash2, Upload } from "lucide-react";
 import { useApp } from "../components/app-state";
 import { Empty, Modal, PageHeader, errText, useToast } from "../components/ui";
 import { clearBrowserDb, isTauri } from "../db/driver";
@@ -18,6 +18,7 @@ import {
 } from "../services/backup";
 import { ROLE_LABEL } from "../services/session";
 import { saveSettings, type Settings } from "../services/settings";
+import { checkForAppUpdate } from "../services/updater";
 import { verifyBatches } from "../services/batches";
 import { verifyLedger } from "../services/stock";
 import type { AuditAction, AuditLog, BackupEntry, Role, User } from "../services/types";
@@ -51,7 +52,12 @@ export default function Pengaturan() {
         ))}
       </div>
 
-      {tab === "toko" && <TokoTab />}
+      {tab === "toko" && (
+        <>
+          <TokoTab />
+          <AppUpdateCard />
+        </>
+      )}
       {tab === "backup" && <BackupTab />}
       {tab === "pengguna" && <PenggunaTab />}
       {tab === "audit" && <AuditTab />}
@@ -147,6 +153,98 @@ function TokoTab() {
         </span>
       </label>
       <button className="btn-primary mt-5" onClick={save}>Simpan pengaturan</button>
+    </section>
+  );
+}
+
+function AppUpdateCard() {
+  const { appVersion, availableUpdate, setAvailableUpdate } = useApp();
+  const toast = useToast();
+  const [checking, setChecking] = useState(false);
+  const [statusNote, setStatusNote] = useState<string>("");
+  const [installingPct, setInstallingPct] = useState<number | null | "idle">("idle");
+
+  const doCheck = async () => {
+    setChecking(true);
+    setStatusNote("");
+    try {
+      const res = await checkForAppUpdate();
+      if (res.status === "available") {
+        setAvailableUpdate(res.update);
+        setStatusNote(`Versi baru v${res.update.version} tersedia.`);
+      } else if (res.status === "up-to-date") {
+        setAvailableUpdate(null);
+        setStatusNote(`Aplikasi sudah menggunakan versi terbaru (v${res.currentVersion}).`);
+      } else {
+        setStatusNote(res.reason);
+      }
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const doInstall = async () => {
+    if (!availableUpdate || installingPct !== "idle") return;
+    setInstallingPct(0);
+    try {
+      await availableUpdate.install((pct) => setInstallingPct(pct));
+    } catch (e) {
+      setInstallingPct("idle");
+      toast("error", errText(e));
+    }
+  };
+
+  return (
+    <section className="panel mt-5 max-w-3xl p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-bold">Aplikasi & pembaruan</h2>
+          <p className="mt-0.5 text-sm text-ink-soft">
+            Noval POS <b className="num">v{appVersion}</b> · Database transaksi dan stok tersimpan terpisah sehingga tetap aman saat aplikasi diperbarui.
+          </p>
+        </div>
+        <button className="btn-outline" disabled={checking || installingPct !== "idle"} onClick={() => void doCheck()}>
+          <RefreshCw size={15} className={checking ? "animate-spin" : ""} />{" "}
+          {checking ? "Memeriksa…" : "Cek pembaruan"}
+        </button>
+      </div>
+
+      {statusNote && !availableUpdate && (
+        <p className="mt-3 rounded-lg bg-page px-3 py-2 text-sm text-ink-soft">{statusNote}</p>
+      )}
+
+      {availableUpdate && (
+        <div className="mt-4 rounded-xl bg-pandan-50 p-4 ring-1 ring-pandan-100">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-bold text-pandan-700">Versi baru tersedia: v{availableUpdate.version}</div>
+              {availableUpdate.body && (
+                <p className="mt-1 whitespace-pre-line text-sm text-ink-soft">{availableUpdate.body}</p>
+              )}
+            </div>
+            <button
+              className="btn-primary"
+              disabled={installingPct !== "idle"}
+              onClick={() => void doInstall()}
+            >
+              <Download size={16} />{" "}
+              {installingPct === "idle"
+                ? "Perbarui & mulai ulang"
+                : installingPct === null
+                  ? "Mengunduh pembaruan…"
+                  : `Mengunduh ${installingPct}%…`}
+            </button>
+          </div>
+          {installingPct !== "idle" && (
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white">
+              <div
+                className="h-full bg-pandan-600 transition-all"
+                style={{ width: `${installingPct ?? 50}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

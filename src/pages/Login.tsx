@@ -115,6 +115,10 @@ export default function Login() {
               ))}
             </div>
           </div>
+        ) : settings.setup_completed === "1" ? (
+          <p className="mt-5 border-t border-line pt-3 text-center text-xs text-ink-mute">
+            Lupa kata sandi? Hubungi Pemilik <b>{settings.store_name}</b>.
+          </p>
         ) : (
           <p className="mt-5 border-t border-line pt-3 text-center text-xs text-ink-mute">
             Akun awal: <b>owner</b> · sandi <b>1234</b> (segera ubah di Pengaturan → Pengguna)

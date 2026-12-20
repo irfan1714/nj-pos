@@ -1,0 +1,80 @@
+name: Rilis Installer Noval POS (Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Nama tag rilis (mis. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Ambil kode sumber
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Siapkan Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo & Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install dependensi frontend
+        run: npm ci
+
+      - name: Jalankan unit test & type-check
+        run: |
+          npm test
+          npx tsc -b
+
+      - name: Tentukan opsi signing auto-updater
+        id: signing
+        shell: pwsh
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if ($env:HAS_KEY -eq "true") {
+            "args=--config src-tauri/tauri.updater.conf.json" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "include_updater=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "args=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "include_updater=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Build installer .exe & publikasikan GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          releaseName: "Noval POS ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          releaseBody: |
+            ### Installer 1-Klik Toko Noval Jaya (Windows 10/11)
+
+            1. Unduh file **`Noval POS_*_x64-setup.exe`** di bagian **Assets** di bawah.
+            2. Klik 2x file tersebut lalu ikuti petunjuk singkat Bahasa Indonesia sampai selesai.
+            3. Jika muncul layar biru *Windows protected your PC*, klik **More info / Info selengkapnya** → **Run anyway / Tetap jalankan**.
+
+            > **Catatan:** Data transaksi, stok, dan pelanggan tersimpan terpisah di `%APPDATA%\id.novaljaya.pos\noval-pos.db` sehingga tetap aman saat memasang versi baru.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: ${{ steps.signing.outputs.include_updater == 'true' }}
+          args: ${{ steps.signing.outputs.args }}

@@ -27,8 +27,10 @@ Prasyarat (Windows): [Node.js 20+](https://nodejs.org), [Rust](https://rustup.rs
 ```bash
 npm install
 npm run tauri dev      # jalankan aplikasi desktop (mode pengembangan)
-npm run tauri build    # buat installer .exe / .msi di src-tauri/target/release/bundle
+npm run tauri build    # buat installer 1-klik (.exe NSIS Bahasa Indonesia) di src-tauri/target/release/bundle/nsis
 ```
+
+Lihat [PANDUAN-INSTALL-NOVAL-JAYA.md](PANDUAN-INSTALL-NOVAL-JAYA.md) untuk panduan pemasangan 1-klik di PC kasir Toko Noval Jaya, aktivasi auto-updater, dan rilis otomatis lewat GitHub Actions.
 
 Tanpa Rust pun bisa coba di browser:
 

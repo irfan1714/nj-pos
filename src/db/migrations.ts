@@ -545,6 +545,8 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   auto_backup_keep: "10",
   /** Waktu terakhir backup otomatis berhasil (YYYY-MM-DD HH:MM:SS). */
   last_auto_backup_at: "",
+  /** Penanda apakah wizard pengaturan awal desktop sudah selesai ("1" = sudah, "0" = belum). */
+  setup_completed: "0",
 };
 
 export async function migrate(db: Db) {

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
-import { BarChart3, Boxes, ClipboardList, Clock, KeyRound, LogOut, Package, Settings as Gear, ShoppingCart, Users } from "lucide-react";
+import { BarChart3, Boxes, ClipboardList, Clock, Download, KeyRound, LogOut, Package, Settings as Gear, ShoppingCart, Users, X } from "lucide-react";
 import { useApp } from "./components/app-state";
 import { Modal, errText, useToast } from "./components/ui";
 import { changeOwnPassword } from "./services/auth";
 import { canAccessPage, ROLE_LABEL, type PageId } from "./services/session";
 import Login from "./pages/Login";
+import SetupAwal from "./pages/SetupAwal";
 import Penjualan from "./pages/Penjualan";
 import Pembelian from "./pages/Pembelian";
 import Produk from "./pages/Produk";
@@ -28,9 +29,11 @@ const PAGES: { id: PageId; label: string; icon: typeof ShoppingCart; el: Compone
 const hashPageId = () => location.hash.slice(1).split("/")[0] as PageId;
 
 export default function App() {
-  const { settings, shift, user, ready, signOut } = useApp();
+  const { settings, shift, user, ready, needsSetup, availableUpdate, dismissUpdate, signOut } = useApp();
+  const toast = useToast();
   const [hashPage, setHashPage] = useState<PageId>(hashPageId);
   const [changingPass, setChangingPass] = useState(false);
+  const [updatingPct, setUpdatingPct] = useState<number | null | "idle">("idle");
 
   useEffect(() => {
     const on = () => setHashPage(hashPageId());
@@ -57,11 +60,23 @@ export default function App() {
   }, [user, allowedPages, hashPage]);
 
   if (!ready) return null;
+  if (needsSetup) return <SetupAwal />;
   if (!user) return <Login />;
 
   const Current = allowedPages.find((p) => p.id === page)!.el;
   const initials = settings.store_name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   const canShift = canAccessPage(user.role, "shift");
+
+  const installBannerUpdate = async () => {
+    if (!availableUpdate || updatingPct !== "idle") return;
+    setUpdatingPct(0);
+    try {
+      await availableUpdate.install((pct) => setUpdatingPct(pct));
+    } catch (e) {
+      setUpdatingPct("idle");
+      toast("error", errText(e));
+    }
+  };
 
   return (
     <div className="app-shell flex h-full">
@@ -124,6 +139,38 @@ export default function App() {
         </div>
       </nav>
       <main className="min-w-0 flex-1 overflow-y-auto">
+        {user.role === "owner" && availableUpdate && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-pandan-100 bg-pandan-50 px-5 py-2.5 text-sm text-pandan-700">
+            <div>
+              <b>Pembaruan Noval POS v{availableUpdate.version} tersedia</b>{" "}
+              <span className="text-ink-soft">(versi sekarang v{availableUpdate.currentVersion} · database tetap aman)</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                className="btn-primary px-3 py-1.5 text-xs"
+                disabled={updatingPct !== "idle"}
+                onClick={() => void installBannerUpdate()}
+              >
+                <Download size={14} />{" "}
+                {updatingPct === "idle"
+                  ? "Perbarui & mulai ulang"
+                  : updatingPct === null
+                    ? "Mengunduh…"
+                    : `Mengunduh ${updatingPct}%…`}
+              </button>
+              {updatingPct === "idle" && (
+                <button
+                  className="rounded p-1 text-ink-mute hover:bg-white/70 hover:text-ink"
+                  title="Tutup notifikasi"
+                  aria-label="Tutup notifikasi"
+                  onClick={dismissUpdate}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         <Current key={page} />
       </main>
       {changingPass && <ChangePasswordModal onClose={() => setChangingPass(false)} />}
